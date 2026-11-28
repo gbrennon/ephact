@@ -8,18 +8,16 @@ use ephact_infrastructure::application::{
     errors::RunActionError,
     ports::inbound::RunActionPort,
 };
+type RecordedExecution = (String, HashMap<String, String>);
+type RecordedExecutions = Arc<Mutex<Vec<RecordedExecution>>>;
 
 pub struct EnvironmentRecordingAction {
-    executions: Arc<Mutex<Vec<(String, HashMap<String, String>)>>>,
+    executions: RecordedExecutions,
 }
 
 impl EnvironmentRecordingAction {
-    pub fn new(executions: Arc<Mutex<Vec<(String, HashMap<String, String>)>>>) -> Self {
+    pub fn new(executions: RecordedExecutions) -> Self {
         Self { executions }
-    }
-
-    pub fn executions(&self) -> Arc<Mutex<Vec<(String, HashMap<String, String>)>>> {
-        self.executions.clone()
     }
 }
 impl RunActionPort for EnvironmentRecordingAction {

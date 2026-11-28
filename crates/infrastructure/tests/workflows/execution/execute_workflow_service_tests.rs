@@ -227,9 +227,9 @@ mod tests {
         .unwrap();
 
         let dispatched = command_bus.dispatched_job_ids();
-        assert!(dispatched.contains(&"build".to_string()));
-        assert!(dispatched.contains(&"lint".to_string()));
-        assert!(!dispatched.contains(&"publish".to_string()));
+        assert!(dispatched.iter().any(|job_id| job_id == "build"));
+        assert!(dispatched.iter().any(|job_id| job_id == "lint"));
+        assert!(!dispatched.iter().any(|job_id| job_id == "publish"));
         let publish = execution
             .job_summaries()
             .iter()

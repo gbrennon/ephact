@@ -7,11 +7,7 @@ use std::{
 use ephact_infrastructure::{
     actions::{RunActionFactory, StandaloneRunActionAdapter},
     application::{
-        dtos::{
-            requests::{RunActionRequest, RunActionRequestInput},
-            responses::ExecuteActionResponse,
-        },
-        errors::RunActionError,
+        dtos::requests::{RunActionRequest, RunActionRequestInput},
         ports::inbound::RunActionPort,
     },
     domain::messages::events::Event,
@@ -33,8 +29,6 @@ mod fake_action;
 mod fake_container;
 #[path = "fake_preparer.rs"]
 mod fake_preparer;
-#[path = "recording_action.rs"]
-mod recording_action;
 #[path = "recording_events.rs"]
 mod recording_events;
 
@@ -42,7 +36,6 @@ use environment_recording_action::EnvironmentRecordingAction;
 use failing_action::FailingAction;
 use fake_action::FakeAction;
 use fake_preparer::FakePreparer;
-use recording_action::RecordingAction;
 use recording_events::RecordingEvents;
 fn request_at(repository_path: impl Into<std::path::PathBuf>) -> RunActionRequest {
     let codec = JsonStepTextCodec;
