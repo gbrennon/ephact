@@ -7,8 +7,8 @@ mod tests {
 
     use ephact::{
         application::dtos::responses::{
-            JobSummaryResponse, RunSummaryResponse, StepSummaryDetails, StepSummaryResponse,
-            StepSummaryResponseInput,
+            JobSummaryResponse, RunSummaryDiagnostics, RunSummaryResponse, StepSummaryDetails,
+            StepSummaryResponse, StepSummaryResponseInput,
         },
         domain::{
             Settings,
@@ -243,6 +243,16 @@ mod tests {
         assert!(rendered.contains("Workflow: Build"));
         assert!(rendered.contains("[ok] Step 'Checkout'"));
         assert!(rendered.contains("[failed] Step 'Build'"));
+    }
+
+    #[test]
+    fn failed_summary_renders_run_diagnostics_path() {
+        let summary = RunSummaryResponse::new("test".to_owned(), vec![], false, Duration::ZERO)
+            .with_diagnostics_path("/tmp/ephact/repository/failure-run.log".to_owned());
+
+        let rendered = RunHandler::render(&summary);
+
+        assert!(rendered.contains("Run diagnostics: /tmp/ephact/repository/failure-run.log"));
     }
 
     #[test]

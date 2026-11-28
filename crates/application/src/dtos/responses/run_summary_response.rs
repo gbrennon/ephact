@@ -1,10 +1,11 @@
-/// Workflow run summary.
+use super::run_summary_diagnostics::RunSummaryDiagnostics;
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunSummaryResponse {
     name: String,
     job_summaries: Vec<crate::dtos::responses::JobSummaryResponse>,
     success: bool,
     duration: std::time::Duration,
+    diagnostics_path: Option<String>,
 }
 
 impl RunSummaryResponse {
@@ -19,6 +20,7 @@ impl RunSummaryResponse {
             job_summaries,
             success,
             duration,
+            diagnostics_path: None,
         }
     }
 
@@ -47,5 +49,15 @@ impl RunSummaryResponse {
         std::time::Duration,
     ) {
         (self.name, self.job_summaries, self.success, self.duration)
+    }
+}
+impl RunSummaryDiagnostics for RunSummaryResponse {
+    fn diagnostics_path(&self) -> Option<&str> {
+        self.diagnostics_path.as_deref()
+    }
+
+    fn with_diagnostics_path(mut self, path: String) -> Self {
+        self.diagnostics_path = Some(path);
+        self
     }
 }

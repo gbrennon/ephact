@@ -11,13 +11,16 @@ use std::{
 
 use ephact_application::{
     dtos::{
-        requests::{PrepareJobContainerRequest, RunActionRequest, RunActionRequestInput},
-        responses::ExecuteActionResponse,
+        requests::{
+            PrepareJobContainerRequest, RunActionRequest, RunActionRequestDefaults,
+            RunActionRequestInput,
+        },
+        responses::{ExecuteActionResponse, PreparedJobContainerResponse},
     },
     errors::RunActionError,
     ports::{
         inbound::RunActionPort,
-        outbound::{DomainEventPublisherPort, JobContainerPreparerPort},
+        outbound::{ContainerPort, DomainEventPublisherPort, JobContainerPreparerPort},
     },
 };
 use ephact_domain::{
@@ -29,7 +32,9 @@ use ephact_domain::{
 };
 
 use super::RunActionFactory;
-use crate::{logging::FailureLogPathStore, steps::JsonStepTextCodec};
+use crate::{
+    jobs::RunnerEnvironmentAdapter, logging::FailureLogPathStore, steps::JsonStepTextCodec,
+};
 
 /// Runs a standalone action in a prepared job container and emits the same
 /// lifecycle events used by workflow execution for cleanup and diagnostics.
@@ -93,6 +98,141 @@ impl StandaloneRunActionAdapter {
         let sequence = NEXT_ACTION_RUN_ID.fetch_add(1, Ordering::Relaxed);
         format!("run-{}-{timestamp}-{sequence}", process::id())
     }
+    fn attach_diagnostics_path(
+        &self,
+        run_id: &str,
+        response: ExecuteActionResponse,
+    ) -> ExecuteActionResponse {
+        match self
+            .failure_log_path_store
+            .as_ref()
+            .and_then(|store| store.take(run_id))
+        {
+            Some(path) => response.with_diagnostics_path(path.display().to_string()),
+            None => response,
+        }
+    }
+    fn prepare_container(
+        &self,
+        run_id: &str,
+        repository_path: &Path,
+    ) -> Result<PreparedJobContainerResponse, RunActionError> {
+        let prepared = self
+            .preparer
+            .prepare(PrepareJobContainerRequest::new(
+                run_id.to_owned(),
+                None,
+                repository_path.to_owned(),
+                false,
+            ))
+            .map_err(|error| RunActionError::Step(StepError::new(error.to_string())))?;
+        self.events
+            .publish(Event::ContainerStarted(ContainerStartedPayload::new(
+                run_id.to_owned(),
+                prepared.container_name().to_owned(),
+            )));
+        Ok(prepared)
+    }
+
+    fn run_dependency(
+        &self,
+        run_id: &str,
+        repository_path: &Path,
+        container: Arc<dyn ContainerPort>,
+        container_name: &str,
+        dependency_ref: String,
+        default_environment: HashMap<String, String>,
+    ) -> Result<Option<ExecuteActionResponse>, RunActionError> {
+        let input = RunActionRequestInput::for_action(
+            dependency_ref.clone(),
+            HashMap::new(),
+            repository_path.to_owned(),
+            &JsonStepTextCodec,
+        )
+        .map_err(RunActionError::Step)?;
+        let request = RunActionRequest::new(input).with_default_environment(default_environment);
+        match (self.action_factory)(container).execute(request) {
+            Ok(response) if response.exit_code() == 0 => Ok(None),
+            Ok(response) => {
+                self.events
+                    .publish(Event::StepFinished(StepFinishedPayload::new(
+                        run_id.to_owned(),
+                        StepFinishedDetails::new(
+                            "standalone action".to_owned(),
+                            "standalone".to_owned(),
+                            dependency_ref,
+                            false,
+                            Some(response.exit_code()),
+                        )
+                        .with_stdout(response.stdout().to_owned())
+                        .with_stderr(response.stderr().to_owned()),
+                    )));
+                self.events.publish(Event::WorkflowRunCompleted(
+                    WorkflowRunCompletedPayload::new(
+                        run_id.to_owned(),
+                        repository_path.display().to_string(),
+                        vec![container_name.to_owned()],
+                        false,
+                    ),
+                ));
+                Ok(Some(self.attach_diagnostics_path(run_id, response)))
+            }
+            Err(error) => {
+                self.publish_run_failed(run_id, repository_path, &error);
+                Err(error)
+            }
+        }
+    }
+
+    fn finish_action(
+        &self,
+        run_id: &str,
+        repository_path: &Path,
+        container_name: &str,
+        action_ref: String,
+        result: Result<ExecuteActionResponse, RunActionError>,
+    ) -> Result<ExecuteActionResponse, RunActionError> {
+        match result {
+            Ok(response) => {
+                let exit_code = response.exit_code();
+                self.events
+                    .publish(Event::StepFinished(StepFinishedPayload::new(
+                        run_id.to_owned(),
+                        StepFinishedDetails::new(
+                            "standalone action".to_owned(),
+                            "standalone".to_owned(),
+                            action_ref,
+                            exit_code == 0,
+                            Some(exit_code),
+                        )
+                        .with_stdout(response.stdout().to_owned())
+                        .with_stderr(response.stderr().to_owned()),
+                    )));
+                self.events.publish(Event::WorkflowRunCompleted(
+                    WorkflowRunCompletedPayload::new(
+                        run_id.to_owned(),
+                        repository_path.display().to_string(),
+                        vec![container_name.to_owned()],
+                        exit_code == 0,
+                    ),
+                ));
+                Ok(self.attach_diagnostics_path(run_id, response))
+            }
+            Err(error) => {
+                self.publish_run_failed(run_id, repository_path, &error);
+                Err(error)
+            }
+        }
+    }
+
+    fn publish_run_failed(&self, run_id: &str, repository_path: &Path, error: &RunActionError) {
+        self.events.publish(Event::RunFailed(RunFailedPayload::new(
+            run_id.to_owned(),
+            repository_path.display().to_string(),
+            None,
+            error.to_string(),
+        )));
+    }
 }
 
 impl RunActionPort for StandaloneRunActionAdapter {
@@ -105,134 +245,37 @@ impl RunActionPort for StandaloneRunActionAdapter {
                 run_id.clone(),
                 repository_path.display().to_string(),
             )));
-        let prepared = match self.preparer.prepare(PrepareJobContainerRequest::new(
-            run_id.clone(),
-            None,
-            repository_path.clone(),
-            false,
-        )) {
+        let prepared = match self.prepare_container(&run_id, &repository_path) {
             Ok(prepared) => prepared,
             Err(error) => {
-                let error = RunActionError::Step(StepError::new(error.to_string()));
-                self.events.publish(Event::RunFailed(RunFailedPayload::new(
-                    run_id,
-                    repository_path.display().to_string(),
-                    None,
-                    error.to_string(),
-                )));
+                self.publish_run_failed(&run_id, &repository_path, &error);
                 return Err(error);
             }
         };
         let container_name = prepared.container_name().to_owned();
         let container = prepared.container_handle();
-        self.events
-            .publish(Event::ContainerStarted(ContainerStartedPayload::new(
-                run_id.clone(),
-                container_name.clone(),
-            )));
-
+        let default_environment = RunnerEnvironmentAdapter::standalone_action_environment();
+        let request = request.with_default_environment(default_environment.clone());
         if let Some(dependency_ref) = Self::dependency_action_ref(&repository_path, &action_ref) {
-            let dependency_input = RunActionRequestInput::for_action(
-                dependency_ref.clone(),
-                HashMap::new(),
-                repository_path.clone(),
-                &JsonStepTextCodec,
-            )
-            .map_err(RunActionError::Step)?;
-            let dependency_result = (self.action_factory)(container.clone())
-                .execute(RunActionRequest::new(dependency_input));
-            match dependency_result {
-                Ok(response) if response.exit_code() == 0 => {}
-                Ok(response) => {
-                    self.events
-                        .publish(Event::StepFinished(StepFinishedPayload::new(
-                            run_id.clone(),
-                            StepFinishedDetails::new(
-                                "standalone action".to_owned(),
-                                "standalone".to_owned(),
-                                dependency_ref,
-                                false,
-                                Some(response.exit_code()),
-                            )
-                            .with_stdout(response.stdout().to_owned())
-                            .with_stderr(response.stderr().to_owned()),
-                        )));
-                    self.events.publish(Event::WorkflowRunCompleted(
-                        WorkflowRunCompletedPayload::new(
-                            run_id.clone(),
-                            repository_path.display().to_string(),
-                            vec![container_name],
-                            false,
-                        ),
-                    ));
-                    return if let Some(path) = self
-                        .failure_log_path_store
-                        .as_ref()
-                        .and_then(|store| store.take(&run_id))
-                    {
-                        Ok(response.with_diagnostics_path(path.display().to_string()))
-                    } else {
-                        Ok(response)
-                    };
-                }
-                Err(error) => {
-                    self.events.publish(Event::RunFailed(RunFailedPayload::new(
-                        run_id,
-                        repository_path.display().to_string(),
-                        None,
-                        error.to_string(),
-                    )));
-                    return Err(error);
-                }
+            if let Some(response) = self.run_dependency(
+                &run_id,
+                &repository_path,
+                container.clone(),
+                &container_name,
+                dependency_ref,
+                default_environment,
+            )? {
+                return Ok(response);
             }
         }
-
         let result = (self.action_factory)(container).execute(request);
-        match result {
-            Ok(response) => {
-                self.events
-                    .publish(Event::StepFinished(StepFinishedPayload::new(
-                        run_id.clone(),
-                        StepFinishedDetails::new(
-                            "standalone action".to_owned(),
-                            "standalone".to_owned(),
-                            action_ref,
-                            response.exit_code() == 0,
-                            Some(response.exit_code()),
-                        )
-                        .with_stdout(response.stdout().to_owned())
-                        .with_stderr(response.stderr().to_owned()),
-                    )));
-                self.events.publish(Event::WorkflowRunCompleted(
-                    WorkflowRunCompletedPayload::new(
-                        run_id.clone(),
-                        repository_path.display().to_string(),
-                        vec![container_name],
-                        response.exit_code() == 0,
-                    ),
-                ));
-                if response.exit_code() == 0 {
-                    Ok(response)
-                } else if let Some(path) = self
-                    .failure_log_path_store
-                    .as_ref()
-                    .and_then(|store| store.take(&run_id))
-                {
-                    Ok(response.with_diagnostics_path(path.display().to_string()))
-                } else {
-                    Ok(response)
-                }
-            }
-            Err(error) => {
-                self.events.publish(Event::RunFailed(RunFailedPayload::new(
-                    run_id,
-                    repository_path.display().to_string(),
-                    None,
-                    error.to_string(),
-                )));
-                Err(error)
-            }
-        }
+        self.finish_action(
+            &run_id,
+            &repository_path,
+            &container_name,
+            action_ref,
+            result,
+        )
     }
 }
 

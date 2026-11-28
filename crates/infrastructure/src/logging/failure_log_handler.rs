@@ -172,10 +172,11 @@ impl Default for FailureLogStores {
 }
 
 #[derive(Debug, Clone)]
-struct FailedStepRecord {
+struct StepRecord {
     workflow_name: String,
     job_id: String,
     step_name: String,
+    success: bool,
     exit_code: Option<i64>,
     stdout: String,
     stderr: String,
@@ -190,22 +191,24 @@ struct EarlyFailureRecord {
 #[derive(Debug, Clone)]
 struct FailureLogState {
     repository_path: String,
-    failed_steps: Vec<FailedStepRecord>,
+    steps: Vec<StepRecord>,
     early_errors: Vec<EarlyFailureRecord>,
+    success: bool,
 }
 impl FailureLogState {
     fn new(repository_path: String) -> Self {
         Self {
             repository_path,
-            failed_steps: Vec::new(),
+            steps: Vec::new(),
             early_errors: Vec::new(),
+            success: false,
         }
     }
 }
 
-/// Persists failed workflow details outside the repository being executed.
+/// Persists workflow run details outside the repository being executed.
 ///
-/// The handler buffers step failures until the run completes, but flushes an
+/// The handler buffers every step until the run completes, but flushes an
 /// early run failure immediately so that errors occurring before a summary is
 /// available are not lost.
 pub struct FailureLogHandler {
@@ -353,19 +356,17 @@ impl FailureLogHandler {
     }
 
     fn on_step_finished(&self, payload: &StepFinishedPayload) {
-        if payload.success() {
-            return;
-        }
         let Ok(mut states) = self.states.lock() else {
             return;
         };
         let Some(state) = states.get_mut(payload.run_id()) else {
             return;
         };
-        state.failed_steps.push(FailedStepRecord {
+        state.steps.push(StepRecord {
             workflow_name: payload.workflow_name().to_string(),
             job_id: payload.job_id().to_string(),
             step_name: payload.step_name().to_string(),
+            success: payload.success(),
             exit_code: payload.exit_code(),
             stdout: payload.stdout().to_string(),
             stderr: payload.stderr().to_string(),
@@ -397,16 +398,16 @@ impl FailureLogHandler {
         self.flush(run_id, state);
     }
 
-    fn on_run_completed(&self, run_id: &str, repository_path: &str, success: bool) {
-        let state = self
+    fn on_run_completed(&self, run_id: &str, _repository_path: &str, success: bool) {
+        let Some(mut state) = self
             .states
             .lock()
             .ok()
-            .and_then(|mut states| states.remove(run_id));
-        if success {
+            .and_then(|mut states| states.remove(run_id))
+        else {
             return;
-        }
-        let state = state.unwrap_or_else(|| FailureLogState::new(repository_path.to_string()));
+        };
+        state.success = success;
         self.flush(run_id, state);
     }
 
@@ -502,30 +503,31 @@ fn safe_filename(run_id: &str) -> String {
 }
 
 fn render_log(run_id: &str, state: &FailureLogState) -> String {
+    let outcome = if state.success { "success" } else { "failed" };
     let mut output = format!(
-        "{FAILURE_LOG_MARKER}Repository: {}\nRun ID: {run_id}\n",
+        "{FAILURE_LOG_MARKER}Repository: {}\nRun ID: {run_id}\nOutcome: {outcome}\n",
         state.repository_path
     );
-    for step in &state.failed_steps {
-        output.push_str("\nFailed step\n");
+    for step in &state.steps {
+        let status = if step.success { "success" } else { "failed" };
+        if step.success {
+            output.push_str("\nSuccessful step\n");
+        } else {
+            output.push_str("\nFailed step\n");
+        }
         output.push_str(&format!("Workflow: {}\n", step.workflow_name));
         output.push_str(&format!("Job: {}\n", step.job_id));
         output.push_str(&format!("Step: {}\n", step.step_name));
+        output.push_str(&format!("Status: {status}\n"));
         output.push_str(&format!(
             "Exit code: {}\n",
             step.exit_code
                 .map_or_else(|| "none".to_string(), |code| code.to_string())
         ));
         output.push_str("stdout:\n");
-        output.push_str(&step.stdout);
-        if !step.stdout.ends_with('\n') {
-            output.push('\n');
-        }
+        append_stream(&mut output, &step.stdout);
         output.push_str("stderr:\n");
-        output.push_str(&step.stderr);
-        if !step.stderr.ends_with('\n') {
-            output.push('\n');
-        }
+        append_stream(&mut output, &step.stderr);
     }
     for failure in &state.early_errors {
         output.push_str("\nEarly error\n");
@@ -534,7 +536,20 @@ fn render_log(run_id: &str, state: &FailureLogState) -> String {
         }
         output.push_str(&format!("Error: {}\n", failure.error));
     }
+    if !state.success {
+        output.push_str("\nTroubleshooting:\n");
+        output
+            .push_str("Inspect failed step output and verify its referenced inputs, secrets, and ");
+        output.push_str("runner environment.\n");
+    }
     output
+}
+
+fn append_stream(output: &mut String, stream: &str) {
+    output.push_str(stream);
+    if !stream.ends_with('\n') {
+        output.push('\n');
+    }
 }
 
 #[cfg(test)]
@@ -552,17 +567,21 @@ mod tests {
     }
 
     fn finished(run_id: &str) -> Event {
+        finished_with(run_id, false, "stdout details", "stderr details")
+    }
+
+    fn finished_with(run_id: &str, success: bool, stdout: &str, stderr: &str) -> Event {
         Event::StepFinished(StepFinishedPayload::new(
             run_id.to_string(),
             StepFinishedDetails::new(
                 "Build".to_string(),
                 "build".to_string(),
                 "compile".to_string(),
-                false,
-                Some(1),
+                success,
+                Some(if success { 0 } else { 1 }),
             )
-            .with_stdout("stdout details".to_string())
-            .with_stderr("stderr details".to_string()),
+            .with_stdout(stdout.to_string())
+            .with_stderr(stderr.to_string()),
         ))
     }
 
@@ -584,13 +603,81 @@ mod tests {
         let path = handler.path_store().take("run-1").unwrap();
         assert!(!path.starts_with("/repo/project"));
         let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains("Outcome: failed"));
+        assert!(content.contains("Status: failed"));
         assert!(content.contains("Workflow: Build"));
-        assert!(content.contains("stdout details"));
+        assert!(content.contains("stdout:\nstdout details\nstderr:\nstderr details\n"));
         assert!(content.contains("stderr details"));
+        assert!(content.contains("Troubleshooting:"));
+        assert!(content.contains("verify its referenced inputs, secrets, and runner environment"));
+        assert!(!content.contains("GITHUB_TOKEN"));
+        assert!(!content.contains("run: echo super-secret"));
         assert_eq!(
             path.file_name().and_then(|name| name.to_str()),
             Some("failure-run-1.log")
         );
+    }
+
+    #[test]
+    fn successful_completion_writes_successful_output_without_trailing_newline() {
+        let temp_root = tempfile::tempdir().unwrap();
+        let handler = FailureLogHandler::with_temp_root(temp_root.path());
+        handler.handle(&started("run-success", "/repo/project"));
+        handler.handle(&finished_with(
+            "run-success",
+            true,
+            "success stdout",
+            "success stderr",
+        ));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-success".to_string(),
+                "/repo/project".to_string(),
+                Vec::new(),
+                true,
+            ),
+        ));
+
+        let path = handler.path_store().take("run-success").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains("Outcome: success"));
+        assert!(content.contains("Successful step"));
+        assert!(content.contains("Status: success"));
+        assert!(content.contains("stdout:\nsuccess stdout\nstderr:\nsuccess stderr\n"));
+    }
+
+    #[test]
+    fn failed_run_retains_preceding_successful_step() {
+        let temp_root = tempfile::tempdir().unwrap();
+        let handler = FailureLogHandler::with_temp_root(temp_root.path());
+        handler.handle(&started("run-mixed", "/repo/project"));
+        handler.handle(&finished_with(
+            "run-mixed",
+            true,
+            "successful stdout",
+            "successful stderr",
+        ));
+        handler.handle(&finished_with(
+            "run-mixed",
+            false,
+            "failed stdout",
+            "failed stderr",
+        ));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-mixed".to_string(),
+                "/repo/project".to_string(),
+                Vec::new(),
+                false,
+            ),
+        ));
+
+        let path = handler.path_store().take("run-mixed").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains("Successful step"));
+        assert!(content.contains("successful stdout"));
+        assert!(content.contains("Failed step"));
+        assert!(content.contains("failed stdout"));
     }
 
     #[test]
@@ -753,14 +840,24 @@ mod tests {
 
         let path = handler.path_store().take("run-2").unwrap();
         assert!(
-            fs::read_to_string(path)
+            fs::read_to_string(&path)
                 .unwrap()
                 .contains("workflow could not be read")
         );
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-2".to_string(),
+                "/repo/project".to_string(),
+                Vec::new(),
+                false,
+            ),
+        ));
+
+        assert!(handler.path_store().take("run-2").is_none());
     }
 
     #[test]
-    fn successful_completion_discards_buffered_state() {
+    fn successful_completion_writes_diagnostics() {
         let temp_root = tempfile::tempdir().unwrap();
         let handler = FailureLogHandler::with_temp_root(temp_root.path());
         handler.handle(&started("run-3", "/repo/project"));
@@ -774,7 +871,10 @@ mod tests {
             ),
         ));
 
-        assert!(handler.path_store().take("run-3").is_none());
+        let path = handler.path_store().take("run-3").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains("Outcome: success"));
+        assert!(content.contains("stdout details"));
         assert!(handler.errors.read_and_clear().is_empty());
     }
 }

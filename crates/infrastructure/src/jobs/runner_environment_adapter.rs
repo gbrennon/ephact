@@ -30,6 +30,24 @@ impl RunnerEnvironmentAdapter {
     pub fn new() -> Self {
         Self
     }
+    /// Returns the runner defaults needed by standalone actions.
+    ///
+    /// Standalone actions have no workflow event payload, so this environment
+    /// intentionally excludes event-derived `GITHUB_*` and `FORGEJO_*` values.
+    pub fn standalone_action_environment() -> HashMap<String, String> {
+        [
+            ("GITHUB_PATH", RUNNER_PATH_FILE),
+            ("GITHUB_ENV", RUNNER_ENV_FILE),
+            ("GITHUB_OUTPUT", RUNNER_OUTPUT_FILE),
+            ("GITHUB_WORKSPACE", CONTAINER_WORKSPACE),
+            ("RUNNER_TOOL_CACHE", RUNNER_TOOL_CACHE),
+            ("RUNNER_TEMP", "/tmp"),
+            ("PATH", DEFAULT_PATH),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+    }
     fn insert_environment(
         env: HashMap<String, String>,
         key: impl Into<String>,

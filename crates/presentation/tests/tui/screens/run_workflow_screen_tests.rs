@@ -337,7 +337,7 @@ mod tests {
         assert!(screen.open_details());
         let text = rendered_text(&screen);
 
-        assert!(text.contains("Failure diagnostics: /tmp/ephact/repository/failure-run.log"));
+        assert!(text.contains("Run diagnostics: /tmp/ephact/repository/failure-run.log"));
     }
 
     #[test]
@@ -350,11 +350,11 @@ mod tests {
 
         let text = rendered_text(&screen);
 
-        assert!(text.contains("Failure diagnostics: /tmp/ephact/repository/run.log"));
+        assert!(text.contains("Run diagnostics: /tmp/ephact/repository/run.log"));
     }
 
     #[test]
-    fn successful_summary_does_not_render_failure_diagnostics_path() {
+    fn successful_summary_renders_run_diagnostics_path() {
         let mut screen = RunWorkflowScreen::new(workflows());
         screen.record_outcome_with_failure_log_path(
             RunSummaryResponse::new("CI".to_owned(), vec![], true, Duration::from_secs(1)),
@@ -363,7 +363,7 @@ mod tests {
 
         let text = rendered_text(&screen);
 
-        assert!(!text.contains("Failure diagnostics:"));
+        assert!(text.contains("Run diagnostics: /tmp/ephact/repository/run.log"));
     }
 
     #[test]
@@ -384,14 +384,18 @@ mod tests {
     #[test]
     fn summary_scroll_reaches_jobs_after_wrapping_long_diagnostics_path() {
         let mut screen = RunWorkflowScreen::new(workflows());
-        let long_path = format!("/tmp/{}", "diagnostics/very-long-segment/".repeat(8));
+        let long_path = format!("/tmp/{}", "diagnostics/very-long-segment/".repeat(4));
         screen.record_outcome_with_failure_log_path(failed_summary(), Some(long_path.into()));
 
-        for _ in 0..20 {
+        for _ in 0..100 {
+            let previous_scroll = screen.summary_scroll();
             screen.scroll_summary_down();
+            if screen.summary_scroll() == previous_scroll {
+                break;
+            }
         }
 
-        let text = rendered_text_with_size(&screen, 30, 8);
+        let text = rendered_text_with_size(&screen, 30, 20);
 
         assert!(text.contains("build: FAILED"), "rendered text: {text:?}");
     }

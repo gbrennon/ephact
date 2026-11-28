@@ -381,7 +381,7 @@ impl RunWorkflowScreen {
                 .constraints([Constraint::Length(2), Constraint::Min(1)])
                 .split(area);
             frame.render_widget(
-                Paragraph::new(format!("Failure diagnostics: {}", path.display()))
+                Paragraph::new(format!("Run diagnostics: {}", path.display()))
                     .style(Theme::body_style())
                     .wrap(Wrap { trim: false }),
                 chunks[0],
@@ -423,11 +423,9 @@ impl RunWorkflowScreen {
             )),
             Self::status_line(Self::RESULT_STATUS_PREFIX, summary.success()),
         ];
-        if !summary.success()
-            && let Some(path) = self.failure_log_path.as_ref()
-        {
+        if let Some(path) = self.failure_log_path.as_ref() {
             lines.push(Line::from(Span::styled(
-                format!("Failure diagnostics: {}", path.display()),
+                format!("Run diagnostics: {}", path.display()),
                 Theme::body_style(),
             )));
         }

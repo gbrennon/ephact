@@ -17,7 +17,7 @@ use crate::{
                 DiscoverRunInputsRequest, ListWorkflowsRequest, RunAllWorkflowsRequest,
                 RunWorkflowRequest,
             },
-            responses::RunSummaryResponse,
+            responses::{RunSummaryDiagnostics, RunSummaryResponse},
         },
         ports::{
             inbound::{ListWorkflowsPort, RunAllWorkflowsPort, RunWorkflowPort},
@@ -279,15 +279,19 @@ impl RunHandler {
                 ));
             }
         };
-        let diagnostic_text =
+        let (diagnostics_path, diagnostic_errors) =
             Self::take_diagnostics(&run_id, diagnostics.error_store(), diagnostics.path_store());
+        let summary = match diagnostics_path {
+            Some(path) => summary.with_diagnostics_path(path.display().to_string()),
+            None => summary,
+        };
         let mut rendered = BoxComponent::new(
             RunSummaryComponent::new(&summary),
             preflight_ports.terminal(),
         )
         .render();
-        if !summary.success() {
-            rendered.push_str(&diagnostic_text);
+        for error in diagnostic_errors {
+            rendered.push_str(&format!("\nRun diagnostics write error: {error}\n"));
         }
         Ok((rendered, summary.success()))
     }
@@ -430,17 +434,10 @@ impl RunHandler {
         run_id: &str,
         error_store: &crate::infrastructure::logging::FailureLogErrorStore,
         path_store: &crate::infrastructure::logging::FailureLogPathStore,
-    ) -> String {
+    ) -> (Option<std::path::PathBuf>, Vec<String>) {
         let path = path_store.take(run_id);
         let errors = error_store.read_and_clear();
-        let mut output = String::new();
-        if let Some(path) = path {
-            output.push_str(&format!("\nFailure diagnostics: {}\n", path.display()));
-        }
-        for error in errors {
-            output.push_str(&format!("\nFailure log write error: {error}\n"));
-        }
-        output
+        (path, errors)
     }
 
     fn augment_execution_error(
@@ -449,7 +446,14 @@ impl RunHandler {
         error_store: &crate::infrastructure::logging::FailureLogErrorStore,
         path_store: &crate::infrastructure::logging::FailureLogPathStore,
     ) -> Box<dyn std::error::Error> {
-        let diagnostics = Self::take_diagnostics(run_id, error_store, path_store);
+        let (path, errors) = Self::take_diagnostics(run_id, error_store, path_store);
+        let mut diagnostics = String::new();
+        if let Some(path) = path {
+            diagnostics.push_str(&format!("\nRun diagnostics: {}\n", path.display()));
+        }
+        for error in errors {
+            diagnostics.push_str(&format!("\nRun diagnostics write error: {error}\n"));
+        }
         if diagnostics.is_empty() {
             error
         } else {

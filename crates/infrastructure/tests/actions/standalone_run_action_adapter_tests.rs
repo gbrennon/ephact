@@ -7,12 +7,35 @@ use std::{
 use ephact_infrastructure::{
     actions::{RunActionFactory, StandaloneRunActionAdapter},
     application::{
-        dtos::requests::{RunActionRequest, RunActionRequestInput},
+        dtos::{
+            requests::{RunActionRequest, RunActionRequestInput},
+            responses::ExecuteActionResponse,
+        },
+        errors::RunActionError,
         ports::inbound::RunActionPort,
     },
     domain::messages::events::Event,
     steps::JsonStepTextCodec,
 };
+
+const DEFAULT_PATH: &str = concat!(
+    "/opt/acttoolcache/node/24.22.3/x64/bin:",
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+);
+
+struct EnvironmentRecordingAction {
+    executions: Arc<Mutex<Vec<(String, HashMap<String, String>)>>>,
+}
+
+impl RunActionPort for EnvironmentRecordingAction {
+    fn execute(&self, request: RunActionRequest) -> Result<ExecuteActionResponse, RunActionError> {
+        self.executions
+            .lock()
+            .unwrap()
+            .push((request.action_ref().to_owned(), request.env().clone()));
+        Ok(ExecuteActionResponse::note("done".to_owned()))
+    }
+}
 
 #[path = "failing_action.rs"]
 mod failing_action;
@@ -132,11 +155,11 @@ fn standalone_action_runs_repository_dependency_setup_first() {
     )
     .expect("selected action");
 
-    let refs = Arc::new(Mutex::new(Vec::new()));
-    let factory_refs = refs.clone();
+    let executions = Arc::new(Mutex::new(Vec::new()));
+    let factory_executions = executions.clone();
     let factory: RunActionFactory = Box::new(move |_| {
-        Box::new(RecordingAction {
-            refs: factory_refs.clone(),
+        Box::new(EnvironmentRecordingAction {
+            executions: factory_executions.clone(),
         })
     });
     let events = Arc::new(RecordingEvents::default());
@@ -146,13 +169,47 @@ fn standalone_action_runs_repository_dependency_setup_first() {
         .execute(request_at(repository.path()))
         .expect("action should run");
 
+    let executions = executions.lock().unwrap();
     assert_eq!(
-        *refs.lock().unwrap(),
-        vec![
-            "./.forgejo/actions/install-dependencies".to_owned(),
-            "./.forgejo/actions/ci-validate".to_owned(),
+        executions
+            .iter()
+            .map(|(action_ref, _)| action_ref.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "./.forgejo/actions/install-dependencies",
+            "./.forgejo/actions/ci-validate",
         ]
     );
+    for (_, environment) in executions.iter() {
+        assert_eq!(
+            environment.get("GITHUB_PATH").map(String::as_str),
+            Some("/tmp/.ephact_path")
+        );
+        assert_eq!(
+            environment.get("GITHUB_ENV").map(String::as_str),
+            Some("/tmp/.ephact_env")
+        );
+        assert_eq!(
+            environment.get("GITHUB_OUTPUT").map(String::as_str),
+            Some("/tmp/.ephact_output")
+        );
+        assert_eq!(
+            environment.get("GITHUB_WORKSPACE").map(String::as_str),
+            Some("/workspace")
+        );
+        assert_eq!(
+            environment.get("RUNNER_TOOL_CACHE").map(String::as_str),
+            Some("/opt/hostedtoolcache")
+        );
+        assert_eq!(
+            environment.get("RUNNER_TEMP").map(String::as_str),
+            Some("/tmp")
+        );
+        assert_eq!(
+            environment.get("PATH").map(String::as_str),
+            Some(DEFAULT_PATH)
+        );
+    }
 }
 
 #[test]

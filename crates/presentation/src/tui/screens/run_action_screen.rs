@@ -289,7 +289,7 @@ impl RunActionScreen {
                     outcome.stderr(),
                     outcome
                         .diagnostics_path()
-                        .map(|path| format!("\nFailure log: {path}"))
+                        .map(|path| format!("\nRun diagnostics: {path}"))
                         .unwrap_or_default()
                 ))
                 .scroll((self.summary_scroll, 0)),
@@ -331,7 +331,7 @@ impl RunActionScreen {
                     outcome.stderr(),
                     outcome
                         .diagnostics_path()
-                        .map(|path| format!("\nFailure log: {path}"))
+                        .map(|path| format!("\nRun diagnostics: {path}"))
                         .unwrap_or_default()
                 )
             })

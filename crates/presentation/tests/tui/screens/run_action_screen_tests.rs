@@ -104,4 +104,20 @@ mod tests {
         assert!(details.contains("failure log"));
         assert!(details.contains("/tmp/ephact/failure.log"));
     }
+
+    #[test]
+    fn successful_action_details_render_run_diagnostics_path() {
+        let mut screen = RunActionScreen::new("./.github/actions/demo".to_owned());
+        screen.record_outcome(
+            ephact::application::dtos::responses::ExecuteActionResponse::builder()
+                .stdout("output".to_owned())
+                .build()
+                .with_diagnostics_path("/tmp/ephact/success-run.log".to_owned()),
+        );
+
+        screen.open_details();
+
+        let details = rendered_text(&screen);
+        assert!(details.contains("Run diagnostics: /tmp/ephact/success-run.log"));
+    }
 }

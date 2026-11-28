@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::{
     application::{
         dtos::{requests::ExecuteStepRequest, responses::ExecutedStepResponse},
+        errors::ExecuteStepError,
         ports::outbound::{
             StepCommandHandlerPort, StepTextCodecPort, container_port::ContainerPort,
         },
@@ -29,10 +30,14 @@ impl StepCommandHandler {
         let req =
             ExecuteStepRequest::new(JsonStepTextCodec.encode(&step)?, context, repo_path, env);
         let executor = (self.executor_factory)(container);
-        executor
-            .execute(req)
-            .map_err(|error| StepError::new(error.to_string()))
+        executor.execute(req).map_err(step_error)
     }
+}
+
+fn step_error(error: ExecuteStepError) -> StepError {
+    StepError::new(error.message())
+        .with_stdout(error.stdout())
+        .with_stderr(error.stderr())
 }
 
 impl StepCommandHandlerPort for StepCommandHandler {
@@ -42,5 +47,25 @@ impl StepCommandHandlerPort for StepCommandHandler {
         container: Arc<dyn ContainerPort>,
     ) -> Result<ExecutedStepResponse, StepError> {
         StepCommandHandler::handle(self, command, container)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_error_preserves_message_and_output() {
+        let error = ExecuteStepError::Step(
+            StepError::new("script failed")
+                .with_stdout("captured stdout")
+                .with_stderr("captured stderr"),
+        );
+
+        let mapped = step_error(error);
+
+        assert_eq!(mapped.message(), "script failed");
+        assert_eq!(mapped.stdout(), "captured stdout");
+        assert_eq!(mapped.stderr(), "captured stderr");
     }
 }
