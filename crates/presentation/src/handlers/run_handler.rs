@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use super::{
     super::components::{
-        box_component::BoxComponent, component::Component, run_summary::RunSummaryComponent,
-        terminal::Terminal,
+        box_component::BoxComponent, component::Component,
+        run_summary_component::RunSummaryComponent, terminal::Terminal,
     },
     diagnostic_stores::DiagnosticStores,
     preflight_ports::PreflightPorts,

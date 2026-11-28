@@ -30,14 +30,13 @@ impl StepCommandHandler {
         let req =
             ExecuteStepRequest::new(JsonStepTextCodec.encode(&step)?, context, repo_path, env);
         let executor = (self.executor_factory)(container);
-        executor.execute(req).map_err(step_error)
+        executor.execute(req).map_err(Self::step_error)
     }
-}
-
-fn step_error(error: ExecuteStepError) -> StepError {
-    StepError::new(error.message())
-        .with_stdout(error.stdout())
-        .with_stderr(error.stderr())
+    fn step_error(error: ExecuteStepError) -> StepError {
+        StepError::new(error.message())
+            .with_stdout(error.stdout())
+            .with_stderr(error.stderr())
+    }
 }
 
 impl StepCommandHandlerPort for StepCommandHandler {
@@ -62,7 +61,7 @@ mod tests {
                 .with_stderr("captured stderr"),
         );
 
-        let mapped = step_error(error);
+        let mapped = StepCommandHandler::step_error(error);
 
         assert_eq!(mapped.message(), "script failed");
         assert_eq!(mapped.stdout(), "captured stdout");

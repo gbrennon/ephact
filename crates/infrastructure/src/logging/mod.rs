@@ -1,8 +1,20 @@
-pub mod failure_log_handler;
-pub use failure_log_handler::{
-    FailureLogErrorStore, FailureLogHandler, FailureLogPathStore, FailureLogRetentionStore,
-    FailureLogStores,
-};
+mod early_failure_record;
+mod failure_log_error_store;
+mod failure_log_handler;
+mod failure_log_path_store;
+mod failure_log_retention_store;
+mod failure_log_state;
+mod failure_log_stores;
+mod step_record;
+
+pub(crate) use early_failure_record::EarlyFailureRecord;
+pub use failure_log_error_store::FailureLogErrorStore;
+pub use failure_log_handler::FailureLogHandler;
+pub use failure_log_path_store::FailureLogPathStore;
+pub use failure_log_retention_store::FailureLogRetentionStore;
+pub(crate) use failure_log_state::{FailureLogState, FailureLogStateUpdate};
+pub use failure_log_stores::FailureLogStores;
+pub(crate) use step_record::StepRecord;
 pub mod stderr_filter;
 pub mod stderr_filter_config;
 pub use stderr_filter_config::StderrFilterConfig;

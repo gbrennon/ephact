@@ -23,20 +23,8 @@ const DEFAULT_PATH: &str = concat!(
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 );
 
-struct EnvironmentRecordingAction {
-    executions: Arc<Mutex<Vec<(String, HashMap<String, String>)>>>,
-}
-
-impl RunActionPort for EnvironmentRecordingAction {
-    fn execute(&self, request: RunActionRequest) -> Result<ExecuteActionResponse, RunActionError> {
-        self.executions
-            .lock()
-            .unwrap()
-            .push((request.action_ref().to_owned(), request.env().clone()));
-        Ok(ExecuteActionResponse::note("done".to_owned()))
-    }
-}
-
+#[path = "environment_recording_action.rs"]
+mod environment_recording_action;
 #[path = "failing_action.rs"]
 mod failing_action;
 #[path = "fake_action.rs"]
@@ -50,12 +38,12 @@ mod recording_action;
 #[path = "recording_events.rs"]
 mod recording_events;
 
+use environment_recording_action::EnvironmentRecordingAction;
 use failing_action::FailingAction;
 use fake_action::FakeAction;
 use fake_preparer::FakePreparer;
 use recording_action::RecordingAction;
 use recording_events::RecordingEvents;
-
 fn request_at(repository_path: impl Into<std::path::PathBuf>) -> RunActionRequest {
     let codec = JsonStepTextCodec;
     RunActionRequest::new(
@@ -157,11 +145,8 @@ fn standalone_action_runs_repository_dependency_setup_first() {
 
     let executions = Arc::new(Mutex::new(Vec::new()));
     let factory_executions = executions.clone();
-    let factory: RunActionFactory = Box::new(move |_| {
-        Box::new(EnvironmentRecordingAction {
-            executions: factory_executions.clone(),
-        })
-    });
+    let factory: RunActionFactory =
+        Box::new(move |_| Box::new(EnvironmentRecordingAction::new(factory_executions.clone())));
     let events = Arc::new(RecordingEvents::default());
     let adapter = StandaloneRunActionAdapter::new(Box::new(FakePreparer), factory, events);
 

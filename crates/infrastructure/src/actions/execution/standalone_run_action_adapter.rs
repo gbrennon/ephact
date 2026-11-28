@@ -256,17 +256,17 @@ impl RunActionPort for StandaloneRunActionAdapter {
         let container = prepared.container_handle();
         let default_environment = RunnerEnvironmentAdapter::standalone_action_environment();
         let request = request.with_default_environment(default_environment.clone());
-        if let Some(dependency_ref) = Self::dependency_action_ref(&repository_path, &action_ref) {
-            if let Some(response) = self.run_dependency(
+        if let Some(dependency_ref) = Self::dependency_action_ref(&repository_path, &action_ref)
+            && let Some(response) = self.run_dependency(
                 &run_id,
                 &repository_path,
                 container.clone(),
                 &container_name,
                 dependency_ref,
                 default_environment,
-            )? {
-                return Ok(response);
-            }
+            )?
+        {
+            return Ok(response);
         }
         let result = (self.action_factory)(container).execute(request);
         self.finish_action(

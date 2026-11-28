@@ -4,7 +4,7 @@ pub mod component;
 pub mod content;
 pub mod emblem_layout;
 pub mod project_branding;
-pub mod run_summary;
+pub mod run_summary_component;
 pub mod splash_quotes;
 pub mod system_terminal;
 pub mod terminal;
