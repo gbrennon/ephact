@@ -8,10 +8,7 @@ use ephact_infrastructure::{
     actions::{RunActionFactory, StandaloneRunActionAdapter},
     application::{
         dtos::requests::{RunActionRequest, RunActionRequestInput},
-        ports::{
-            inbound::RunActionPort,
-            outbound::{DomainEventHandlerPort, DomainEventPublisherPort},
-        },
+        ports::inbound::RunActionPort,
     },
     domain::messages::events::Event,
     logging::FailureLogHandler,
@@ -26,6 +23,8 @@ mod fake_action;
 mod fake_container;
 #[path = "fake_preparer.rs"]
 mod fake_preparer;
+#[path = "handling_events.rs"]
+mod handling_events;
 #[path = "recording_action.rs"]
 mod recording_action;
 #[path = "recording_events.rs"]
@@ -34,18 +33,9 @@ mod recording_events;
 use failing_action::FailingAction;
 use fake_action::FakeAction;
 use fake_preparer::FakePreparer;
+use handling_events::HandlingEvents;
 use recording_action::RecordingAction;
 use recording_events::RecordingEvents;
-
-struct HandlingEvents {
-    handler: Arc<FailureLogHandler>,
-}
-
-impl DomainEventPublisherPort for HandlingEvents {
-    fn publish(&self, event: Event) {
-        self.handler.handle(&event);
-    }
-}
 
 fn request_at(repository_path: impl Into<std::path::PathBuf>) -> RunActionRequest {
     let codec = JsonStepTextCodec;
