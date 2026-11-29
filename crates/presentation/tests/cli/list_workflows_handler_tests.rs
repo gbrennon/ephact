@@ -2,14 +2,14 @@
 mod tests {
     use ephact::{
         application::dtos::responses::WorkflowListItemResponse,
-        presentation::{cli::parse_list_workflows_test_args, handlers::ListWorkflowsHandler},
+        presentation::{cli::CliParser, handlers::ListWorkflowsHandler},
     };
 
     use crate::common::fakes::fake_list_workflows_port::FakeListWorkflowsPort;
 
     #[test]
     fn cli_path_renders_workflow_names_from_parsed_args() {
-        let args = parse_list_workflows_test_args(&[]);
+        let args = CliParser::parse_list_workflows_test_args(&[]);
         let workflows = vec![
             WorkflowListItemResponse::new(Some("CI".into()), Some("ci.yml".into()), vec![]),
             WorkflowListItemResponse::new(
@@ -29,7 +29,7 @@ mod tests {
 
     #[test]
     fn cli_path_propagates_port_failure() {
-        let args = parse_list_workflows_test_args(&[]);
+        let args = CliParser::parse_list_workflows_test_args(&[]);
         let port = FakeListWorkflowsPort::failing("workflow source failure");
 
         let result = ListWorkflowsHandler::handle(&port, args.path().to_path_buf());
