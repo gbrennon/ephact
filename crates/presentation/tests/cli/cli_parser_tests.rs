@@ -5,7 +5,7 @@ mod tests {
     use ephact::{
         application::dtos::responses::RunSummaryResponse,
         presentation::{
-            cli::{CliParser, SettingName, SettingsCommand, command::Command, parse_run_test_args},
+            cli::{CliParser, SettingName, SettingsCommand, command::Command},
             components::terminal::SystemTerminal,
             handlers::RunHandler,
         },
@@ -95,7 +95,7 @@ mod tests {
         let all_wf_port = StubRunAllWorkflowsPort {
             result: Ok(ok_summary()),
         };
-        let args = parse_run_test_args(&[]);
+        let args = CliParser::parse_run_test_args(&[]);
         let terminal = SystemTerminal;
         let list_port = FakeListWorkflowsPort::new();
         RunHandler::handle_cli(args, &wf_port, &all_wf_port, &list_port, &terminal)
@@ -111,7 +111,7 @@ mod tests {
         let all_wf_port = StubRunAllWorkflowsPort {
             result: Ok(ok_summary()),
         };
-        let args = parse_run_test_args(&["--workflow", "ci.yml"]);
+        let args = CliParser::parse_run_test_args(&["--workflow", "ci.yml"]);
         let terminal = SystemTerminal;
         let list_port = FakeListWorkflowsPort::new();
         RunHandler::handle_cli(args, &wf_port, &all_wf_port, &list_port, &terminal)
