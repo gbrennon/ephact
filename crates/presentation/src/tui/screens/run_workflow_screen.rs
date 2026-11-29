@@ -1,7 +1,4 @@
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use ratatui::{
     Frame,
@@ -10,6 +7,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Padding, Paragraph, Wrap},
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::{
     application::dtos::responses::{
@@ -34,7 +32,6 @@ pub struct RunWorkflowScreen {
     workflows: Vec<WorkflowListItemResponse>,
     selected_index: usize,
     outcome: Option<RunSummaryResponse>,
-    failure_log_path: Option<PathBuf>,
     progress_lines: Vec<String>,
     running: bool,
     showing_details: bool,
@@ -67,7 +64,6 @@ impl RunWorkflowScreen {
             workflows,
             selected_index: Self::INITIAL_SELECTION,
             outcome: None,
-            failure_log_path: None,
             progress_lines: Vec::new(),
             running: false,
             showing_details: false,
@@ -165,16 +161,7 @@ impl RunWorkflowScreen {
     }
 
     pub fn record_outcome(&mut self, outcome: RunSummaryResponse) {
-        self.record_outcome_with_failure_log_path(outcome, None);
-    }
-
-    pub fn record_outcome_with_failure_log_path(
-        &mut self,
-        outcome: RunSummaryResponse,
-        failure_log_path: Option<PathBuf>,
-    ) {
         self.outcome = Some(outcome);
-        self.failure_log_path = failure_log_path;
         self.configuration = None;
         self.running = false;
         self.run_started_at = None;
@@ -184,7 +171,6 @@ impl RunWorkflowScreen {
     }
     pub fn start_run(&mut self) {
         self.outcome = None;
-        self.failure_log_path = None;
         self.configuration = None;
         self.progress_lines.clear();
         self.running = true;
@@ -195,7 +181,6 @@ impl RunWorkflowScreen {
     }
     pub fn reset(&mut self) {
         self.outcome = None;
-        self.failure_log_path = None;
         self.configuration = None;
         self.progress_lines.clear();
         self.running = false;
@@ -375,13 +360,21 @@ impl RunWorkflowScreen {
             );
             return;
         };
-        if let Some(path) = self.failure_log_path.as_ref() {
+        if let Some(path) = summary.diagnostics_path() {
+            let diagnostics_line = Line::from(format!("Run diagnostics: {path}"));
+            let content_width = usize::from(area.width.max(1));
+            let diagnostics_rows = if diagnostics_line.width() <= content_width {
+                1
+            } else {
+                1 + path.width().max(1).div_ceil(content_width)
+            };
+            let diagnostics_height = u16::try_from(diagnostics_rows).unwrap_or(u16::MAX);
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(2), Constraint::Min(1)])
+                .constraints([Constraint::Length(diagnostics_height), Constraint::Min(1)])
                 .split(area);
             frame.render_widget(
-                Paragraph::new(format!("Failure diagnostics: {}", path.display()))
+                Paragraph::new(diagnostics_line)
                     .style(Theme::body_style())
                     .wrap(Wrap { trim: false }),
                 chunks[0],
@@ -423,11 +416,9 @@ impl RunWorkflowScreen {
             )),
             Self::status_line(Self::RESULT_STATUS_PREFIX, summary.success()),
         ];
-        if !summary.success()
-            && let Some(path) = self.failure_log_path.as_ref()
-        {
+        if let Some(path) = summary.diagnostics_path() {
             lines.push(Line::from(Span::styled(
-                format!("Failure diagnostics: {}", path.display()),
+                format!("Run diagnostics: {path}"),
                 Theme::body_style(),
             )));
         }
