@@ -8,9 +8,11 @@ mod input_declaration_context;
 mod input_parser;
 pub mod list_actions_args;
 pub mod list_workflows_args;
+pub mod run_action_args;
 pub mod run_args;
 pub mod run_invocation_flags;
 pub mod run_progress_handler;
+pub mod run_workflow_args;
 pub mod settings_set_args;
 
 pub use cli::Cli;
