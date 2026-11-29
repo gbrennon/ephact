@@ -137,4 +137,30 @@ mod tests {
 
         assert!(render_text(&app).contains("Exit code: 1"));
     }
+
+    #[test]
+    fn action_diagnostics_refuse_ambiguous_paths_instead_of_misattributing_one() {
+        let scenario = FailureLogScenario::new(&["run-stale-action", "run-active-action"]);
+
+        let response = scenario
+            .runner
+            .with_action_diagnostics_path(ExecuteActionResponse::note("action failed".to_owned()));
+
+        assert!(response.diagnostics_path().is_none());
+        assert!(
+            scenario
+                .handler
+                .path_store()
+                .take("run-stale-action")
+                .is_some()
+        );
+        assert!(
+            scenario
+                .handler
+                .path_store()
+                .take("run-active-action")
+                .is_some()
+        );
+        scenario.cleanup();
+    }
 }
