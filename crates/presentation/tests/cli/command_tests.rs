@@ -4,12 +4,23 @@ mod tests {
 
     use ephact::{
         application::{
-            dtos::responses::ShowProjectBrandingInfoResponse,
-            ports::{inbound::ShowProjectBrandingInfoPort, outbound::SettingsStorePort},
+            dtos::{
+                requests::RunActionRequest,
+                responses::{ExecuteActionResponse, ShowProjectBrandingInfoResponse},
+            },
+            errors::RunActionError,
+            ports::{
+                inbound::{RunActionPort, ShowProjectBrandingInfoPort},
+                outbound::{DomainEventHandlerPort, SettingsStorePort},
+            },
         },
-        domain::{InterfaceMode, Settings},
+        domain::{
+            InterfaceMode, Settings,
+            messages::events::{Event, RunStartedPayload, WorkflowRunCompletedPayload},
+        },
         infrastructure::{
-            HostSshForwardingSettingsPort, TomlSettingsStore, logging::FailureLogStores,
+            HostSshForwardingSettingsPort, TomlSettingsStore,
+            logging::{FailureLogHandler, FailureLogStores},
         },
         presentation::{
             cli::{Cli, CliDependencies},
@@ -47,6 +58,20 @@ mod tests {
             ))
         }
     }
+    struct FakeRunActionPort;
+
+    impl RunActionPort for FakeRunActionPort {
+        fn execute(
+            &self,
+            _request: RunActionRequest,
+        ) -> Result<ExecuteActionResponse, RunActionError> {
+            Ok(ExecuteActionResponse::new(
+                0,
+                "action complete".to_owned(),
+                String::new(),
+            ))
+        }
+    }
 
     fn make_cli_with_stores(stores: FailureLogStores) -> Cli {
         Cli::new_with_failure_stores(
@@ -77,6 +102,70 @@ mod tests {
         let result = cli.run(["ephact", "run"]);
 
         assert!(result.is_ok());
+    }
+    #[test]
+    fn direct_workflow_subcommand_dispatches_named_workflow() {
+        let output = make_cli()
+            .run_with_terminal(
+                ["ephact", "run-workflow", "CI", "--event", "push"],
+                &SystemTerminal,
+            )
+            .expect("direct workflow should succeed");
+
+        assert!(output.contains("Workflow: test"));
+    }
+
+    #[test]
+    fn direct_action_subcommand_dispatches_named_action() {
+        let output = make_cli()
+            .with_action_port(Box::new(FakeRunActionPort))
+            .run_with_terminal(
+                [
+                    "ephact",
+                    "run-action",
+                    "./actions/deploy",
+                    "--input",
+                    "environment=staging",
+                ],
+                &SystemTerminal,
+            )
+            .expect("direct action should succeed");
+
+        assert!(output.contains("action complete"));
+    }
+
+    #[test]
+    fn direct_action_prints_run_diagnostics_path_on_success() {
+        let temp_root = tempfile::tempdir().expect("temporary root");
+        let stores = FailureLogStores::new();
+        let handler = FailureLogHandler::with_temp_root_and_stores(
+            temp_root.path(),
+            stores.error_store(),
+            stores.path_store(),
+            stores.retention_store(),
+        );
+        handler.handle(&Event::RunStarted(RunStartedPayload::new(
+            "run-action-success".to_owned(),
+            "/repo/project".to_owned(),
+        )));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-action-success".to_owned(),
+                "/repo/project".to_owned(),
+                Vec::new(),
+                true,
+            ),
+        ));
+
+        let output = make_cli_with_stores(stores)
+            .with_action_port(Box::new(FakeRunActionPort))
+            .run_with_terminal(
+                ["ephact", "run-action", "./actions/deploy"],
+                &SystemTerminal,
+            )
+            .expect("direct action should succeed");
+
+        assert!(output.contains("Run diagnostics:"));
     }
 
     #[test]
