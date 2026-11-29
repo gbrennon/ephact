@@ -2,7 +2,7 @@
 mod tests {
     use ephact::{
         application::dtos::requests::ListActionsRequest, infrastructure::RepositoryResolver,
-        presentation::cli::parse_list_actions_test_args,
+        presentation::cli::CliParser,
     };
 
     fn current_dir_repository() -> ephact::domain::Repository {
@@ -11,7 +11,7 @@ mod tests {
 
     #[test]
     fn to_domain_returns_ok() {
-        let args = parse_list_actions_test_args(&[]);
+        let args = CliParser::parse_list_actions_test_args(&[]);
 
         let result = args.to_domain();
 
