@@ -394,7 +394,7 @@ impl TuiRunner {
             }
             TuiLoopState::ActionRunning { task } => {
                 let outcome = match task.into_handle().await {
-                    Ok(Ok(response)) => response,
+                    Ok(Ok(response)) => self.with_action_diagnostics_path(response),
                     Ok(Err(error)) => {
                         let response = ExecuteActionResponse::builder()
                             .exit_code(1)
@@ -430,7 +430,7 @@ impl TuiRunner {
         match self
             .failure_log_path_store
             .as_ref()
-            .and_then(|store| store.read_and_clear().into_values().next())
+            .and_then(FailureLogPathStore::take_only)
         {
             Some(path) => response.with_diagnostics_path(path.display().to_string()),
             None => response,
@@ -498,8 +498,11 @@ impl TuiRunner {
                 let result = handle.await.map_err(|error| error.to_string())?;
                 match result {
                     Ok(summary) => {
-                        let failure_log_path = self.take_failure_log_path(&run_id);
-                        app.record_run_outcome_with_failure_log_path(summary, failure_log_path);
+                        let summary = match self.take_failure_log_path(&run_id) {
+                            Some(path) => summary.with_diagnostics_path(path.display().to_string()),
+                            None => summary,
+                        };
+                        app.record_run_outcome(summary);
                         Ok(())
                     }
                     Err(error) => self.record_failed_run(app, &run_id, error),
@@ -519,13 +522,11 @@ impl TuiRunner {
         run_id: &str,
         error: String,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let failure_log_path = self.take_failure_log_path(run_id);
-        let Some(failure_log_path) = failure_log_path else {
+        let Some(failure_log_path) = self.take_failure_log_path(run_id) else {
             return Err(error.into());
         };
-        app.record_run_outcome_with_failure_log_path(
-            Self::failed_summary(),
-            Some(failure_log_path),
+        app.record_run_outcome(
+            Self::failed_summary().with_diagnostics_path(failure_log_path.display().to_string()),
         );
         Ok(())
     }
