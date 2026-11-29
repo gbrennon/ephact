@@ -89,6 +89,11 @@ impl NetworkCommandClassifier for FragmentNetworkCommandClassifier {
         script.contains("http://") || script.contains("https://")
     }
 
+    fn is_read_only_http_request(&self, script: &str) -> bool {
+        self.contains_any(script, &["curl ", "wget "])
+            && !self.mutates_remote_environment(script)
+            && !self.contains_any(script, &["git clone "])
+    }
     fn uses_network_command(&self, script: &str) -> bool {
         self.contains_any(script, Self::NETWORK_COMMANDS)
     }
@@ -125,6 +130,25 @@ mod tests {
         assert!(classifier.issues_http_request("echo https://example.com"));
         assert!(classifier.issues_http_request("echo http://example.com"));
         assert!(!classifier.issues_http_request("echo hello"));
+    }
+
+    #[test]
+    fn read_only_http_commands_are_distinguished_from_mutations() {
+        let classifier = FragmentNetworkCommandClassifier::new();
+
+        assert!(classifier.is_read_only_http_request("curl --fail https://example.com"));
+        assert!(classifier.is_read_only_http_request("wget https://example.com/file"));
+        assert!(!classifier.is_read_only_http_request("curl --request post https://example.com"));
+        assert!(!classifier.is_read_only_http_request("curl --data payload https://example.com"));
+    }
+
+    #[test]
+    fn mixed_http_and_clone_commands_are_not_read_only() {
+        let classifier = FragmentNetworkCommandClassifier::new();
+
+        assert!(!classifier.is_read_only_http_request(
+            "apt-get install git && wget https://example.com/llvm.sh && git clone https://example.com/repo"
+        ));
     }
 
     #[test]
