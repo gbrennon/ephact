@@ -1,11 +1,21 @@
-use std::{collections::HashMap, path::PathBuf};
+#[path = "discovery.rs"]
+mod discovery;
+#[path = "empty_discovery.rs"]
+mod empty_discovery;
+#[path = "terminal_input.rs"]
+mod terminal_input;
 
+use std::{cell::RefCell, collections::HashMap, path::PathBuf};
+
+use discovery::Discovery;
+use empty_discovery::EmptyDiscovery;
 use ephact::{
     application::{dtos::responses::ExecuteActionResponse, ports::outbound::StepTextCodecPort},
     domain::value_objects::{ContextValue, EvaluationContext},
     infrastructure::steps::JsonStepTextCodec,
     presentation::handlers::RunActionHandler,
 };
+use terminal_input::TerminalInput;
 
 #[path = "recording_run_action_port.rs"]
 mod recording_run_action_port;
@@ -52,27 +62,7 @@ async fn handle_delegates_selected_action_without_workflow_selection() {
 
 #[tokio::test]
 async fn handle_with_preflight_passes_canonical_repository_path_to_execution() {
-    use ephact::{
-        application::{
-            dtos::requests::DiscoverRunInputsRequest, errors::DiscoverRunInputsError,
-            ports::outbound::RunInputsDiscovererPort,
-        },
-        presentation::components::terminal::SystemTerminal,
-    };
-
-    struct EmptyDiscovery;
-
-    impl RunInputsDiscovererPort for EmptyDiscovery {
-        fn discover(
-            &self,
-            _request: DiscoverRunInputsRequest,
-        ) -> Result<
-            Vec<ephact::application::dtos::responses::RunInputDeclarationResponse>,
-            DiscoverRunInputsError,
-        > {
-            Ok(Vec::new())
-        }
-    }
+    use ephact::presentation::components::terminal::SystemTerminal;
 
     let response = ExecuteActionResponse::new(0, "done".to_owned(), String::new());
     let port = RecordingRunActionPort::new(response.clone());
@@ -97,55 +87,6 @@ async fn handle_with_preflight_passes_canonical_repository_path_to_execution() {
 
 #[tokio::test]
 async fn handle_with_preflight_prompts_for_missing_required_action_input() {
-    use std::{cell::RefCell, io};
-
-    use ephact::{
-        application::{
-            dtos::{
-                requests::DiscoverRunInputsRequest,
-                responses::{RunInputDeclarationResponse, RunInputSourceResponse},
-            },
-            errors::DiscoverRunInputsError,
-            ports::outbound::RunInputsDiscovererPort,
-        },
-        presentation::components::terminal::Terminal,
-    };
-
-    struct Discovery;
-
-    impl RunInputsDiscovererPort for Discovery {
-        fn discover(
-            &self,
-            _request: DiscoverRunInputsRequest,
-        ) -> Result<Vec<RunInputDeclarationResponse>, DiscoverRunInputsError> {
-            Ok(vec![RunInputDeclarationResponse::new(
-                "environment".to_owned(),
-                RunInputSourceResponse::Action("./actions/deploy".to_owned()),
-                None,
-                true,
-                None,
-            )])
-        }
-    }
-
-    struct TerminalInput {
-        reads: RefCell<Vec<String>>,
-    }
-
-    impl Terminal for TerminalInput {
-        fn dimensions(&self) -> (usize, usize) {
-            (80, 24)
-        }
-
-        fn write_text(&self, _text: &str) -> io::Result<()> {
-            Ok(())
-        }
-
-        fn read_line(&self) -> io::Result<String> {
-            Ok(self.reads.borrow_mut().pop().unwrap_or_default())
-        }
-    }
-
     let response = ExecuteActionResponse::new(0, "done".to_owned(), String::new());
     let port = RecordingRunActionPort::new(response.clone());
     let terminal = TerminalInput {
