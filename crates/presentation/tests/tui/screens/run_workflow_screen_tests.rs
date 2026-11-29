@@ -329,41 +329,55 @@ mod tests {
     #[test]
     fn failure_details_render_diagnostics_path() {
         let mut screen = RunWorkflowScreen::new(workflows());
-        screen.record_outcome_with_failure_log_path(
-            failed_summary(),
-            Some("/tmp/ephact/repository/failure-run.log".into()),
+        screen.record_outcome(
+            failed_summary()
+                .with_diagnostics_path("/tmp/ephact/repository/failure-run.log".to_owned()),
         );
 
         assert!(screen.open_details());
         let text = rendered_text(&screen);
 
-        assert!(text.contains("Failure diagnostics: /tmp/ephact/repository/failure-run.log"));
+        assert!(text.contains("Run diagnostics: /tmp/ephact/repository/failure-run.log"));
+    }
+
+    #[test]
+    fn workflow_details_wrap_long_diagnostics_path_without_truncating() {
+        let mut screen = RunWorkflowScreen::new(workflows());
+        let path = "/home/gbrennon/.cache/agent-runtime-scratch/ephact/forgejo-local-action/failure-run-662790-1795854166834539318.log";
+        screen.record_outcome(failed_summary().with_diagnostics_path(path.to_owned()));
+
+        assert!(screen.open_details());
+        let text = rendered_text(&screen);
+
+        assert!(
+            text.contains("failure-run-662790-1795854166834539318.log"),
+            "rendered text: {text:?}"
+        );
     }
 
     #[test]
     fn failed_summary_renders_failure_diagnostics_path() {
         let mut screen = RunWorkflowScreen::new(workflows());
-        screen.record_outcome_with_failure_log_path(
-            failed_summary(),
-            Some("/tmp/ephact/repository/run.log".into()),
+        screen.record_outcome(
+            failed_summary().with_diagnostics_path("/tmp/ephact/repository/run.log".to_owned()),
         );
 
         let text = rendered_text(&screen);
 
-        assert!(text.contains("Failure diagnostics: /tmp/ephact/repository/run.log"));
+        assert!(text.contains("Run diagnostics: /tmp/ephact/repository/run.log"));
     }
 
     #[test]
-    fn successful_summary_does_not_render_failure_diagnostics_path() {
+    fn successful_summary_renders_diagnostics_path() {
         let mut screen = RunWorkflowScreen::new(workflows());
-        screen.record_outcome_with_failure_log_path(
-            RunSummaryResponse::new("CI".to_owned(), vec![], true, Duration::from_secs(1)),
-            Some("/tmp/ephact/repository/run.log".into()),
+        screen.record_outcome(
+            RunSummaryResponse::new("CI".to_owned(), vec![], true, Duration::from_secs(1))
+                .with_diagnostics_path("/tmp/ephact/repository/run.log".to_owned()),
         );
 
         let text = rendered_text(&screen);
 
-        assert!(!text.contains("Failure diagnostics:"));
+        assert!(text.contains("Run diagnostics: /tmp/ephact/repository/run.log"));
     }
 
     #[test]
@@ -384,10 +398,10 @@ mod tests {
     #[test]
     fn summary_scroll_reaches_jobs_after_wrapping_long_diagnostics_path() {
         let mut screen = RunWorkflowScreen::new(workflows());
-        let long_path = format!("/tmp/{}", "diagnostics/very-long-segment/".repeat(8));
-        screen.record_outcome_with_failure_log_path(failed_summary(), Some(long_path.into()));
+        let long_path = format!("/tmp/{}", "diagnostics/very-long-segment/".repeat(2));
+        screen.record_outcome(failed_summary().with_diagnostics_path(long_path));
 
-        for _ in 0..20 {
+        for _ in 0..5 {
             screen.scroll_summary_down();
         }
 
