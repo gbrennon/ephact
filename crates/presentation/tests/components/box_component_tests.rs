@@ -1,21 +1,10 @@
+#[path = "fake_terminal.rs"]
+mod fake_terminal;
+
 mod tests {
-    use ephact::presentation::components::{box_component::BoxComponent, terminal::Terminal};
+    use ephact::presentation::components::box_component::BoxComponent;
 
-    struct FakeTerminal;
-
-    impl Terminal for FakeTerminal {
-        fn dimensions(&self) -> (usize, usize) {
-            (30, 12)
-        }
-
-        fn write_text(&self, _text: &str) -> std::io::Result<()> {
-            Ok(())
-        }
-
-        fn read_line(&self) -> std::io::Result<String> {
-            Ok(String::new())
-        }
-    }
+    use super::fake_terminal::FakeTerminal;
 
     #[test]
     fn centered_component_centers_box_and_content_in_terminal() {
