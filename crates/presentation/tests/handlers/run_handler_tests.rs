@@ -280,4 +280,12 @@ mod tests {
         let rendered = Rendered::of(&summary(true, vec![], Duration::ZERO));
         assert_eq!(rendered.lines().count(), 2);
     }
+    #[test]
+    fn render_includes_run_diagnostics_path_for_successful_summary() {
+        let summary = run_summary(true).with_diagnostics_path("/tmp/ephact/success.log".to_owned());
+
+        let rendered = RunHandler::render(&summary);
+
+        assert!(rendered.contains("Run diagnostics: /tmp/ephact/success.log"));
+    }
 }
