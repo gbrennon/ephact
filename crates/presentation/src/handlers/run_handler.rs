@@ -24,7 +24,7 @@ use crate::{
             outbound::RunInputsDiscovererPort,
         },
     },
-    cli::{InputCollector, run_args::RunArgs},
+    cli::{InputCollector, run_args::RunArgs, run_workflow_args::RunWorkflowArgs},
     domain::{
         Repository, Settings,
         value_objects::{WorkflowEvent, WorkflowInput, WorkflowPath, WorkflowRunConfig},
@@ -279,17 +279,112 @@ impl RunHandler {
                 ));
             }
         };
-        let diagnostic_text =
+        let (diagnostics_path, write_errors) =
             Self::take_diagnostics(&run_id, diagnostics.error_store(), diagnostics.path_store());
+        let summary = match diagnostics_path {
+            Some(path) => summary.with_diagnostics_path(path.display().to_string()),
+            None => summary,
+        };
         let mut rendered = BoxComponent::new(
             RunSummaryComponent::new(&summary),
             preflight_ports.terminal(),
         )
         .render();
-        if !summary.success() {
-            rendered.push_str(&diagnostic_text);
+        for error in write_errors {
+            rendered.push_str(&format!("\nRun diagnostics write error: {error}\n"));
         }
         Ok((rendered, summary.success()))
+    }
+    pub async fn handle_direct(
+        args: RunWorkflowArgs,
+        run_workflow_port: &dyn RunWorkflowPort,
+        run_all_workflows_port: &dyn RunAllWorkflowsPort,
+        discover_run_inputs_port: &dyn RunInputsDiscovererPort,
+        list_workflows_port: &dyn ListWorkflowsPort,
+        terminal: &dyn Terminal,
+        diagnostics: DiagnosticStores<'_>,
+    ) -> Result<(String, bool), Box<dyn std::error::Error>> {
+        let (config, repository) = args.to_domain()?;
+        let config =
+            Self::resolve_direct_event(config, &repository, list_workflows_port, terminal)?;
+        let config = Self::preflight_inputs(
+            config,
+            repository.clone(),
+            discover_run_inputs_port,
+            terminal,
+            false,
+        )?;
+        let run_id = RunIdGenerator.generate();
+        let summary = match Self::execute_async(
+            config,
+            repository,
+            &run_id,
+            run_workflow_port,
+            run_all_workflows_port,
+        )
+        .await
+        {
+            Ok(summary) => summary,
+            Err(error) => {
+                return Err(Self::augment_execution_error(
+                    error,
+                    &run_id,
+                    diagnostics.error_store(),
+                    diagnostics.path_store(),
+                ));
+            }
+        };
+        let (diagnostics_path, write_errors) =
+            Self::take_diagnostics(&run_id, diagnostics.error_store(), diagnostics.path_store());
+        let summary = match diagnostics_path {
+            Some(path) => summary.with_diagnostics_path(path.display().to_string()),
+            None => summary,
+        };
+        let mut rendered = BoxComponent::new(RunSummaryComponent::new(&summary), terminal).render();
+        for error in write_errors {
+            rendered.push_str(&format!("\nRun diagnostics write error: {error}\n"));
+        }
+        Ok((rendered, summary.success()))
+    }
+
+    fn resolve_direct_event(
+        config: WorkflowRunConfig,
+        repository: &crate::domain::Repository,
+        list_workflows_port: &dyn ListWorkflowsPort,
+        terminal: &dyn Terminal,
+    ) -> Result<WorkflowRunConfig, Box<dyn std::error::Error>> {
+        if config.event().is_some() {
+            return Ok(config);
+        }
+        if !terminal.is_interactive() {
+            return Err("workflow event must be specified".into());
+        }
+        let workflow = config
+            .workflow()
+            .map(|workflow| workflow.as_str())
+            .unwrap_or_default();
+        let response = list_workflows_port.execute(ListWorkflowsRequest::new(
+            repository.path().as_path().to_path_buf(),
+            repository.name().as_str().to_string(),
+        ))?;
+        let events = response
+            .workflows()
+            .iter()
+            .find(|item| item.name() == Some(workflow) || item.file() == Some(workflow))
+            .map(|item| item.events().to_vec())
+            .unwrap_or_default();
+        if events.is_empty() {
+            return Err(format!("no events are available for workflow '{workflow}'").into());
+        }
+        terminal.write_text(&format!("Available events: {}\nEvent: ", events.join(", ")))?;
+        let event = terminal.read_line()?.trim().to_owned();
+        if event.is_empty() {
+            return Err("workflow event cannot be blank".into());
+        }
+        if !events.iter().any(|available| available == &event) {
+            return Err(format!("workflow event '{event}' is not declared").into());
+        }
+        Ok(config.with_event(WorkflowEvent::new(event)))
     }
     fn prepare_preflight_config(
         args: RunArgs,
@@ -430,17 +525,8 @@ impl RunHandler {
         run_id: &str,
         error_store: &crate::infrastructure::logging::FailureLogErrorStore,
         path_store: &crate::infrastructure::logging::FailureLogPathStore,
-    ) -> String {
-        let path = path_store.take(run_id);
-        let errors = error_store.read_and_clear();
-        let mut output = String::new();
-        if let Some(path) = path {
-            output.push_str(&format!("\nFailure diagnostics: {}\n", path.display()));
-        }
-        for error in errors {
-            output.push_str(&format!("\nFailure log write error: {error}\n"));
-        }
-        output
+    ) -> (Option<PathBuf>, Vec<String>) {
+        (path_store.take(run_id), error_store.read_and_clear())
     }
 
     fn augment_execution_error(
@@ -449,12 +535,18 @@ impl RunHandler {
         error_store: &crate::infrastructure::logging::FailureLogErrorStore,
         path_store: &crate::infrastructure::logging::FailureLogPathStore,
     ) -> Box<dyn std::error::Error> {
-        let diagnostics = Self::take_diagnostics(run_id, error_store, path_store);
-        if diagnostics.is_empty() {
-            error
-        } else {
-            format!("{error}{diagnostics}").into()
+        let (path, errors) = Self::take_diagnostics(run_id, error_store, path_store);
+        if path.is_none() && errors.is_empty() {
+            return error;
         }
+        let mut output = format!("{error}");
+        if let Some(path) = path {
+            output.push_str(&format!("\nRun diagnostics: {}\n", path.display()));
+        }
+        for error in errors {
+            output.push_str(&format!("\nRun diagnostics write error: {error}\n"));
+        }
+        output.into()
     }
 
     async fn execute_async(
@@ -491,5 +583,94 @@ impl RunHandler {
 
     pub fn render(summary: &RunSummaryResponse) -> String {
         RunSummaryComponent::new(summary).render()
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use super::RunHandler;
+    use crate::{
+        application::ports::outbound::DomainEventHandlerPort,
+        domain::messages::events::{Event, RunStartedPayload, WorkflowRunCompletedPayload},
+        infrastructure::logging::FailureLogHandler,
+    };
+
+    fn test_root() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "ephact-run-handler-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn success_diagnostics_path_is_consumed_once_and_write_errors_are_labeled() {
+        let root = test_root();
+        let handler = FailureLogHandler::with_temp_root(&root);
+        let path_store = handler.path_store();
+        let error_store = handler.error_store();
+        handler.handle(&Event::RunStarted(RunStartedPayload::new(
+            "run-handler-success".to_owned(),
+            "/repo/project".to_owned(),
+        )));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-handler-success".to_owned(),
+                "/repo/project".to_owned(),
+                Vec::new(),
+                true,
+            ),
+        ));
+        error_store.record("disk full");
+
+        let (path, errors) =
+            RunHandler::take_diagnostics("run-handler-success", &error_store, &path_store);
+
+        assert!(path.is_some());
+        assert_eq!(errors, vec!["disk full".to_owned()]);
+        assert!(path_store.take("run-handler-success").is_none());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn failed_execution_error_includes_diagnostics_path_and_write_errors() {
+        let root = test_root();
+        let handler = FailureLogHandler::with_temp_root(&root);
+        let path_store = handler.path_store();
+        let error_store = handler.error_store();
+        handler.handle(&Event::RunStarted(RunStartedPayload::new(
+            "run-handler-failure".to_owned(),
+            "/repo/project".to_owned(),
+        )));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-handler-failure".to_owned(),
+                "/repo/project".to_owned(),
+                Vec::new(),
+                false,
+            ),
+        ));
+        error_store.record("permission denied");
+
+        let error = RunHandler::augment_execution_error(
+            std::io::Error::other("execution failed").into(),
+            "run-handler-failure",
+            &error_store,
+            &path_store,
+        )
+        .to_string();
+
+        assert!(error.contains("Run diagnostics:"));
+        assert!(error.contains("Run diagnostics write error: permission denied"));
+        fs::remove_dir_all(root).ok();
     }
 }
