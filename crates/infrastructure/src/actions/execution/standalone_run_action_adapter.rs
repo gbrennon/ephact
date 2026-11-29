@@ -29,7 +29,9 @@ use ephact_domain::{
 };
 
 use super::RunActionFactory;
-use crate::{logging::FailureLogPathStore, steps::JsonStepTextCodec};
+use crate::{
+    jobs::RunnerEnvironmentAdapter, logging::FailureLogPathStore, steps::JsonStepTextCodec,
+};
 
 /// Runs a standalone action in a prepared job container and emits the same
 /// lifecycle events used by workflow execution for cleanup and diagnostics.
@@ -123,6 +125,8 @@ impl RunActionPort for StandaloneRunActionAdapter {
                 return Err(error);
             }
         };
+        let request = request
+            .with_default_environment(RunnerEnvironmentAdapter::standalone_action_environment());
         let container_name = prepared.container_name().to_owned();
         let container = prepared.container_handle();
         self.events
@@ -139,8 +143,10 @@ impl RunActionPort for StandaloneRunActionAdapter {
                 &JsonStepTextCodec,
             )
             .map_err(RunActionError::Step)?;
-            let dependency_result = (self.action_factory)(container.clone())
-                .execute(RunActionRequest::new(dependency_input));
+            let dependency_request = RunActionRequest::new(dependency_input)
+                .with_default_environment(request.env().clone());
+            let dependency_result =
+                (self.action_factory)(container.clone()).execute(dependency_request);
             match dependency_result {
                 Ok(response) if response.exit_code() == 0 => {}
                 Ok(response) => {
@@ -211,17 +217,15 @@ impl RunActionPort for StandaloneRunActionAdapter {
                         response.exit_code() == 0,
                     ),
                 ));
-                if response.exit_code() == 0 {
-                    Ok(response)
-                } else if let Some(path) = self
+                let response = match self
                     .failure_log_path_store
                     .as_ref()
                     .and_then(|store| store.take(&run_id))
                 {
-                    Ok(response.with_diagnostics_path(path.display().to_string()))
-                } else {
-                    Ok(response)
-                }
+                    Some(path) => response.with_diagnostics_path(path.display().to_string()),
+                    None => response,
+                };
+                Ok(response)
             }
             Err(error) => {
                 self.events.publish(Event::RunFailed(RunFailedPayload::new(
