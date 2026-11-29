@@ -102,6 +102,37 @@ mod tests {
         let details = rendered_text(&screen);
         assert!(details.contains("stdout:"));
         assert!(details.contains("failure log"));
+        assert!(details.contains("Run diagnostics: /tmp/ephact/failure.log"));
         assert!(details.contains("/tmp/ephact/failure.log"));
+    }
+
+    #[test]
+    fn action_screen_renders_success_diagnostics_path() {
+        let mut screen = RunActionScreen::new("./.github/actions/demo".to_owned());
+        screen.record_outcome(
+            ephact::application::dtos::responses::ExecuteActionResponse::note("output".to_owned())
+                .with_diagnostics_path("/tmp/ephact/success.log".to_owned()),
+        );
+
+        let text = rendered_text(&screen);
+
+        assert!(text.contains("Run diagnostics: /tmp/ephact/success.log"));
+    }
+
+    #[test]
+    fn action_screen_wraps_long_diagnostics_path_in_result_and_details() {
+        let path = "/home/gbrennon/.cache/agent-runtime-scratch/ephact/forgejo-local-action/failure-run-636132-1795853466994318018.log";
+        let mut screen = RunActionScreen::new("./.forgejo/actions/demo".to_owned());
+        screen.record_outcome(
+            ephact::application::dtos::responses::ExecuteActionResponse::note("output".to_owned())
+                .with_diagnostics_path(path.to_owned()),
+        );
+
+        let result = rendered_text(&screen);
+        assert!(result.contains("failure-run-636132-1795853466994318018.log"));
+
+        screen.open_details();
+        let details = rendered_text(&screen);
+        assert!(details.contains("failure-run-636132-1795853466994318018.log"));
     }
 }
