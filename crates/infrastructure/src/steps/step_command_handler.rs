@@ -16,13 +16,13 @@ pub struct StepCommandHandler {
     executor_factory: ExecuteStepFactory,
 }
 
-fn step_error(error: ExecuteStepError) -> StepError {
-    StepError::new(error.message())
-        .with_stdout(error.stdout())
-        .with_stderr(error.stderr())
-}
-
 impl StepCommandHandler {
+    fn step_error(error: ExecuteStepError) -> StepError {
+        StepError::new(error.message())
+            .with_stdout(error.stdout())
+            .with_stderr(error.stderr())
+    }
+
     pub fn new(executor_factory: ExecuteStepFactory) -> Self {
         Self { executor_factory }
     }
@@ -36,7 +36,7 @@ impl StepCommandHandler {
         let req =
             ExecuteStepRequest::new(JsonStepTextCodec.encode(&step)?, context, repo_path, env);
         let executor = (self.executor_factory)(container);
-        executor.execute(req).map_err(step_error)
+        executor.execute(req).map_err(Self::step_error)
     }
 }
 
@@ -62,7 +62,7 @@ mod tests {
                 .with_stderr("captured stderr"),
         );
 
-        let mapped = step_error(error);
+        let mapped = StepCommandHandler::step_error(error);
 
         assert_eq!(mapped.message(), "script failed");
         assert_eq!(mapped.stdout(), "captured stdout");
