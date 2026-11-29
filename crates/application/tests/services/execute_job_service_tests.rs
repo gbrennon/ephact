@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn network_step_is_skipped_without_failing_the_job() {
-        let wf = single_job_workflow("      - run: curl https://example.com\n");
+        let wf = single_job_workflow("      - run: git clone https://example.com/repository\n");
         let plan = wf.plan().unwrap();
         let run = &plan.stages()[0].runs()[0];
         let command_bus = FakeCommandBus::new();
@@ -130,6 +130,36 @@ mod tests {
             Some("network access is disabled; the step would send an HTTP request")
         );
         assert!(command_bus.dispatched_steps.lock().is_empty());
+    }
+
+    #[test]
+    fn read_only_http_step_runs_without_explicit_network_access() {
+        let wf = single_job_workflow("      - run: curl https://example.com\n");
+        let plan = wf.plan().unwrap();
+        let run = &plan.stages()[0].runs()[0];
+        let command_bus = FakeCommandBus::new();
+
+        let execution = service(
+            FakeJobContainerPreparerPort::named("job-container"),
+            command_bus.clone(),
+            FakeStepExportsReaderPort::new(),
+        )
+        .execute(
+            ExecuteJobRequest::new(
+                PathBuf::from("/repo"),
+                EvaluationContext::new(),
+                "test-run".to_owned(),
+                false,
+            ),
+            run,
+            &wf,
+        )
+        .unwrap();
+
+        let step = &execution.job_summary().steps()[0];
+        assert!(execution.job_summary().success());
+        assert!(!step.is_skipped());
+        assert_eq!(command_bus.dispatched_steps.lock().len(), 1);
     }
 
     #[test]
