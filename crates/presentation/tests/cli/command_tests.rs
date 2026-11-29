@@ -1,19 +1,14 @@
+#[path = "fake_run_action_port.rs"]
+mod fake_run_action_port;
+#[path = "fake_show_project_branding_info_port.rs"]
+mod fake_show_project_branding_info_port;
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use ephact::{
-        application::{
-            dtos::{
-                requests::RunActionRequest,
-                responses::{ExecuteActionResponse, ShowProjectBrandingInfoResponse},
-            },
-            errors::RunActionError,
-            ports::{
-                inbound::{RunActionPort, ShowProjectBrandingInfoPort},
-                outbound::{DomainEventHandlerPort, SettingsStorePort},
-            },
-        },
+        application::ports::outbound::{DomainEventHandlerPort, SettingsStorePort},
         domain::{
             InterfaceMode, Settings,
             messages::events::{Event, RunStartedPayload, WorkflowRunCompletedPayload},
@@ -28,6 +23,10 @@ mod tests {
         },
     };
 
+    use super::{
+        fake_run_action_port::FakeRunActionPort,
+        fake_show_project_branding_info_port::FakeShowProjectBrandingInfoPort,
+    };
     use crate::{
         common::fakes::{
             fake_list_actions_port::FakeListActionsPort,
@@ -40,38 +39,6 @@ mod tests {
             fake_settings_store::FakeSettingsStore,
         },
     };
-
-    struct FakeShowProjectBrandingInfoPort;
-
-    impl ShowProjectBrandingInfoPort for FakeShowProjectBrandingInfoPort {
-        fn execute(
-            &self,
-        ) -> Result<
-            ShowProjectBrandingInfoResponse,
-            ephact::application::errors::ShowProjectBrandingInfoError,
-        > {
-            Ok(ShowProjectBrandingInfoResponse::new(
-                "ephact".to_string(),
-                "Ephemeral action runner".to_string(),
-                "0.1.0".to_string(),
-                "shield".to_string(),
-            ))
-        }
-    }
-    struct FakeRunActionPort;
-
-    impl RunActionPort for FakeRunActionPort {
-        fn execute(
-            &self,
-            _request: RunActionRequest,
-        ) -> Result<ExecuteActionResponse, RunActionError> {
-            Ok(ExecuteActionResponse::new(
-                0,
-                "action complete".to_owned(),
-                String::new(),
-            ))
-        }
-    }
 
     fn make_cli_with_stores(stores: FailureLogStores) -> Cli {
         Cli::new_with_failure_stores(
