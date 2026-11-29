@@ -34,6 +34,9 @@ impl<'a> RunSummaryComponent<'a> {
 impl Component for RunSummaryComponent<'_> {
     fn render(&self) -> String {
         let mut output = format!("Summary\nWorkflow: {}", self.summary.name());
+        if let Some(path) = self.summary.diagnostics_path() {
+            output.push_str(&format!("\nRun diagnostics: {path}"));
+        }
         for job in self.summary.job_summaries() {
             let status = if job.is_skipped() {
                 "skipped"
