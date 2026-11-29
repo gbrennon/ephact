@@ -20,17 +20,26 @@ impl StepNetworkPolicy {
         &self,
         classifier: &dyn NetworkCommandClassifier,
     ) -> Option<&'static str> {
-        let read_only_http_request = classifier.is_read_only_http_request(&self.script);
-        if classifier.issues_http_request(&self.script) && !read_only_http_request {
-            return Some("network access is disabled; the step would send an HTTP request");
-        }
-        if classifier.uses_network_command(&self.script) && !read_only_http_request {
-            return Some("network access is disabled; the step would use a network command");
-        }
-        if classifier.accesses_package_registry(&self.script) {
-            return None;
-        }
-        None
+        self.http_request_block_reason(classifier)
+            .or_else(|| self.network_command_block_reason(classifier))
+    }
+
+    fn http_request_block_reason(
+        &self,
+        classifier: &dyn NetworkCommandClassifier,
+    ) -> Option<&'static str> {
+        (classifier.issues_http_request(&self.script)
+            && !classifier.is_read_only_http_request(&self.script))
+        .then_some("network access is disabled; the step would send an HTTP request")
+    }
+
+    fn network_command_block_reason(
+        &self,
+        classifier: &dyn NetworkCommandClassifier,
+    ) -> Option<&'static str> {
+        (classifier.uses_network_command(&self.script)
+            && !classifier.is_read_only_http_request(&self.script))
+        .then_some("network access is disabled; the step would use a network command")
     }
 
     pub fn network_policy_violation(
@@ -44,39 +53,12 @@ impl StepNetworkPolicy {
 }
 
 #[cfg(test)]
+#[path = "tests/fake_classifier.rs"]
+mod fake_classifier;
+
+#[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[derive(Default)]
-    struct FakeClassifier {
-        package_registry: bool,
-        http_request: bool,
-        network_command: bool,
-        read_only_http: bool,
-        remote_mutation: bool,
-    }
-
-    impl NetworkCommandClassifier for FakeClassifier {
-        fn accesses_package_registry(&self, _script: &str) -> bool {
-            self.package_registry
-        }
-
-        fn issues_http_request(&self, _script: &str) -> bool {
-            self.http_request
-        }
-
-        fn uses_network_command(&self, _script: &str) -> bool {
-            self.network_command
-        }
-
-        fn is_read_only_http_request(&self, _script: &str) -> bool {
-            self.read_only_http
-        }
-
-        fn mutates_remote_environment(&self, _script: &str) -> bool {
-            self.remote_mutation
-        }
-    }
+    use super::{fake_classifier::FakeClassifier, *};
 
     #[test]
     fn package_registry_access_is_allowed_when_it_is_the_only_network_use() {
