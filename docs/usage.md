@@ -193,8 +193,10 @@ or a worktree file.
   or Podman runtime on Linux is always auto-detected and used.
 - `--allow-real-fetcher`: Accepted but currently has no effect; uncached remote
   actions are fetched from their forge by default.
-- `--allow-network`: Allow steps classified as requiring network access; remote-
-  mutation policy violations remain skipped.
+- `--allow-network`: Allow steps classified as requiring network access. When it
+  is false, package-manager operations and read-only HTTP GET requests remain
+  allowed; other network commands are skipped and remote-mutation policy
+  violations remain skipped.
 - `--forward-ssh`: Forward the host SSH agent socket into job containers.
   Requires `--allow-network` and a valid `SSH_AUTH_SOCK` Unix socket.
 - `--failure-log-retention-hours <HOURS>`: Retain failure diagnostics for the
@@ -247,6 +249,20 @@ Run a named pull-request workflow from another Git repository:
 ```sh
 ephact run /path/to/repo --event pull_request --workflow CI
 ```
+
+## Direct workflow and action commands
+
+Use direct commands when the workflow or action is already known:
+
+```sh
+ephact run-workflow CI --event pull_request
+ephact run-action ./actions/deploy --input environment=staging
+```
+
+`--input KEY=VALUE` is repeatable. Supplied values are used as-is. Before
+execution, ephact discovers declared inputs and prompts for any unresolved
+required values when the terminal is interactive. Noninteractive execution
+reports missing required inputs before the application port is called.
 
 ## Listing Workflows (`ephact list-workflows`)
 
