@@ -21,19 +21,22 @@ use crate::{
             run_workflow_port::RunWorkflowPort,
             show_project_branding_info_port::ShowProjectBrandingInfoPort,
         },
-        outbound::{RunInputsDiscovererPort, SettingsStorePort},
+        outbound::{RunInputsDiscovererPort, SettingsStorePort, StepTextCodecPort},
     },
     domain::{InterfaceMode, Marker, MarkerPreset, NavigationMode, Settings},
     handlers::{
-        DiagnosticStores, ListActionsHandler, ListWorkflowsHandler, PreflightPorts, RunHandler,
+        DiagnosticStores, ListActionsHandler, ListWorkflowsHandler, PreflightPorts,
+        RunActionHandler, RunHandler,
     },
-    infrastructure::HostSshForwardingSettingsPort,
+    infrastructure::{HostSshForwardingSettingsPort, steps::JsonStepTextCodec},
     tui::TuiRunner,
 };
 
 pub struct Cli {
     run_workflow_port: Arc<dyn RunWorkflowPort>,
     run_all_workflows_port: Box<dyn RunAllWorkflowsPort>,
+    run_action_port: Option<Arc<dyn RunActionPort>>,
+    step_text_codec: Arc<dyn StepTextCodecPort>,
     discover_run_inputs_port: Arc<dyn RunInputsDiscovererPort>,
     list_workflows_port: Arc<dyn ListWorkflowsPort>,
     list_actions_port: Arc<dyn ListActionsPort>,
@@ -75,6 +78,7 @@ impl Cli {
             Arc::from(discover_run_inputs_port);
         let list_workflows_port: Arc<dyn ListWorkflowsPort> = Arc::from(list_workflows_port);
         let list_actions_port: Arc<dyn ListActionsPort> = Arc::from(list_actions_port);
+        let step_text_codec: Arc<dyn StepTextCodecPort> = Arc::new(JsonStepTextCodec);
         let tui_runner = TuiRunner::new(
             list_workflows_port.clone(),
             list_actions_port.clone(),
@@ -85,6 +89,8 @@ impl Cli {
         Self {
             run_workflow_port,
             run_all_workflows_port,
+            run_action_port: None,
+            step_text_codec,
             discover_run_inputs_port,
             list_workflows_port,
             list_actions_port,
@@ -110,7 +116,9 @@ impl Cli {
     }
 
     pub fn with_action_port(mut self, port: Box<dyn RunActionPort>) -> Self {
-        self.tui_runner = self.tui_runner.with_action_port(Arc::from(port));
+        let port: Arc<dyn RunActionPort> = Arc::from(port);
+        self.run_action_port = Some(port.clone());
+        self.tui_runner = self.tui_runner.with_action_port(port);
         self
     }
 
@@ -507,6 +515,8 @@ marker = {}\n",
     ) -> Result<(), Box<dyn std::error::Error>> {
         match command {
             Command::Run(args) => self.execute_run(*args, terminal, output).await,
+            Command::RunWorkflow(args) => self.execute_run_workflow(*args, terminal, output).await,
+            Command::RunAction(args) => self.execute_run_action(*args, terminal, output).await,
             Command::ListWorkflows(args) => self.execute_list_workflows(*args, terminal, output),
             Command::ListActions(args) => self.execute_list_actions(*args, terminal, output),
             Command::Settings(settings) => {
@@ -518,6 +528,76 @@ marker = {}\n",
                 output.push_str(&CliParser::build_command().render_long_help().to_string());
                 Ok(())
             }
+        }
+    }
+    async fn execute_run_workflow(
+        &self,
+        args: super::run_workflow_args::RunWorkflowArgs,
+        terminal: &dyn Terminal,
+        output: &mut String,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let args = args.with_settings(&self.settings);
+        let (summary, success) = RunHandler::handle_direct(
+            args,
+            &*self.run_workflow_port,
+            &*self.run_all_workflows_port,
+            &*self.discover_run_inputs_port,
+            &*self.list_workflows_port,
+            terminal,
+            DiagnosticStores::new(&self.failure_log_error_store, &self.failure_log_path_store),
+        )
+        .await?;
+        output.push_str(&summary);
+        if !success {
+            print!("{output}");
+            return Err("workflow failed; see the run summary for failed steps".into());
+        }
+        Ok(())
+    }
+
+    async fn execute_run_action(
+        &self,
+        args: super::run_action_args::RunActionArgs,
+        terminal: &dyn Terminal,
+        output: &mut String,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let port = self
+            .run_action_port
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("action execution is not configured"))?;
+        let response = RunActionHandler::handle_with_preflight(
+            &**port,
+            &*self.step_text_codec,
+            &*self.discover_run_inputs_port,
+            args.action_ref().to_owned(),
+            args.to_domain()?,
+            args.repository_path().to_path_buf(),
+            terminal,
+        )
+        .await?;
+        let response = self.with_action_diagnostics_path(response);
+        if !response.stdout().is_empty() {
+            output.push_str(response.stdout());
+        }
+        if !response.stderr().is_empty() {
+            output.push_str(response.stderr());
+        }
+        if let Some(path) = response.diagnostics_path() {
+            output.push_str(&format!("\nRun diagnostics: {path}\n"));
+        }
+        if response.exit_code() != 0 {
+            print!("{output}");
+            return Err("action failed; see the action output for details".into());
+        }
+        Ok(())
+    }
+    fn with_action_diagnostics_path(
+        &self,
+        response: crate::application::dtos::responses::ExecuteActionResponse,
+    ) -> crate::application::dtos::responses::ExecuteActionResponse {
+        match self.failure_log_path_store.take_only() {
+            Some(path) => response.with_diagnostics_path(path.display().to_string()),
+            None => response,
         }
     }
 

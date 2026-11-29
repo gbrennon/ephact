@@ -43,9 +43,16 @@ impl CliParser {
         Self::try_parse_from(normalized_args)
     }
 
-    /// Reports whether the parsed invocation selects the `run` command.
+    /// Reports whether the parsed invocation selects an execution command.
     pub fn is_run_command(&self) -> bool {
-        matches!(self.command.as_ref(), Some(super::command::Command::Run(_)))
+        matches!(
+            self.command.as_ref(),
+            Some(
+                super::command::Command::Run(_)
+                    | super::command::Command::RunWorkflow(_)
+                    | super::command::Command::RunAction(_)
+            )
+        )
     }
 
     /// Reports whether the parsed invocation selects a workflow or action listing.
@@ -69,11 +76,15 @@ impl CliParser {
             .is_some_and(|flags| flags.is_verbose_requested())
     }
 
-    /// Reports whether the parsed run command allows network access.
+    /// Reports whether the parsed execution command allows network access.
     pub fn is_network_allowed(&self) -> bool {
-        self.run_arguments()
-            .map(super::run_args::RunArgs::invocation_flags)
-            .is_some_and(|flags| flags.is_network_allowed())
+        match self.command.as_ref() {
+            Some(super::command::Command::RunWorkflow(arguments)) => arguments.allow_network(),
+            _ => self
+                .run_arguments()
+                .map(super::run_args::RunArgs::invocation_flags)
+                .is_some_and(|flags| flags.is_network_allowed()),
+        }
     }
 
     /// Reports whether the parsed run command requests SSH forwarding.
