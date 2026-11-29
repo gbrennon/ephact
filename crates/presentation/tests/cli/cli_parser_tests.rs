@@ -132,6 +132,48 @@ mod tests {
         assert!(matches!(cli.command(), Command::Cli));
     }
     #[test]
+    fn parses_direct_workflow_command_with_positional_workflow_and_inputs() {
+        let cli = CliParser::try_parse_from([
+            "ephact",
+            "run-workflow",
+            "CI",
+            "--event",
+            "pull_request",
+            "--input",
+            "environment=staging",
+        ])
+        .expect("direct workflow command should parse");
+
+        match cli.command() {
+            Command::RunWorkflow(args) => {
+                assert_eq!(args.workflow(), "CI");
+                assert_eq!(args.event(), Some("pull_request"));
+                assert_eq!(args.inputs(), &["environment=staging".to_owned()]);
+            }
+            _ => panic!("expected direct workflow command"),
+        }
+    }
+
+    #[test]
+    fn parses_direct_action_command_with_positional_action_and_inputs() {
+        let cli = CliParser::try_parse_from([
+            "ephact",
+            "run-action",
+            "./actions/deploy",
+            "--input",
+            "environment=staging",
+        ])
+        .expect("direct action command should parse");
+
+        match cli.command() {
+            Command::RunAction(args) => {
+                assert_eq!(args.action_ref(), "./actions/deploy");
+                assert_eq!(args.inputs(), &["environment=staging".to_owned()]);
+            }
+            _ => panic!("expected direct action command"),
+        }
+    }
+    #[test]
     fn parses_settings_show_and_set_commands() {
         let show = CliParser::try_parse_from(["ephact", "settings", "show"])
             .expect("settings show should parse");
