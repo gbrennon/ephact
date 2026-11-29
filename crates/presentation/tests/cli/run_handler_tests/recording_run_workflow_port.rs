@@ -1,7 +1,10 @@
-use std::{future::Future, pin::Pin, sync::Mutex};
+use std::{future::Future, pin::Pin, sync::Mutex, time::Duration};
 
 use ephact::application::{
-    dtos::{requests::RunWorkflowRequest, responses::RunSummaryResponse},
+    dtos::{
+        requests::RunWorkflowRequest,
+        responses::{JobSummaryResponse, RunSummaryResponse},
+    },
     errors::ApplicationError,
     ports::inbound::RunWorkflowPort,
 };
@@ -29,6 +32,18 @@ impl RunWorkflowPort for RecordingRunWorkflowPort {
     ) -> Pin<Box<dyn Future<Output = Result<RunSummaryResponse, ApplicationError>> + Send + '_>>
     {
         self.requests.lock().expect("request lock").push(request);
-        Box::pin(async { Ok(super::tests::summary(true)) })
+        Box::pin(async {
+            Ok(RunSummaryResponse::new(
+                "test".to_owned(),
+                vec![JobSummaryResponse::new(
+                    "job".to_owned(),
+                    None,
+                    vec![],
+                    true,
+                )],
+                true,
+                Duration::ZERO,
+            ))
+        })
     }
 }
