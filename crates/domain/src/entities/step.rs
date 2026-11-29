@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn network_access_reason_returns_none_for_package_registry_access() {
         let step = Step::for_test(Some("echo hi"), None, None);
-        let classifier = classifier(true, true, true, false);
+        let classifier = classifier(true, false, false, false);
 
         assert_eq!(step.network_access_reason(&classifier), None);
     }
