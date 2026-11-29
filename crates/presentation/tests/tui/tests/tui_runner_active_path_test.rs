@@ -23,7 +23,7 @@ mod tests {
         let text = render_text(&scenario.app).replace([' ', '│'], "");
         assert!(
             text.contains(&format!(
-                "Failurediagnostics:{}",
+                "Rundiagnostics:{}",
                 scenario.path(run_id).display()
             )),
             "rendered TUI: {text:?}"
