@@ -7,6 +7,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub use super::{
+    failure_log_error_store::FailureLogErrorStore, failure_log_path_store::FailureLogPathStore,
+    failure_log_retention_store::FailureLogRetentionStore, failure_log_stores::FailureLogStores,
+};
+use super::{failure_log_state::FailureLogState, step_record::StepRecord};
 use crate::{
     application::ports::outbound::DomainEventHandlerPort,
     domain::{
@@ -15,206 +20,7 @@ use crate::{
     },
 };
 
-const DEFAULT_FAILURE_LOG_RETENTION_HOURS: u64 = 24;
 const FAILURE_LOG_MARKER: &str = "ephact-failure-log-v1\n";
-
-/// Shared runtime configuration for failure-log retention.
-#[derive(Clone)]
-pub struct FailureLogRetentionStore {
-    hours: Arc<Mutex<u64>>,
-}
-
-impl Default for FailureLogRetentionStore {
-    fn default() -> Self {
-        Self {
-            hours: Arc::new(Mutex::new(DEFAULT_FAILURE_LOG_RETENTION_HOURS)),
-        }
-    }
-}
-
-impl FailureLogRetentionStore {
-    /// Creates a retention store with the default number of hours.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Applies the active failure-log retention in hours.
-    pub fn apply_hours(&self, hours: u64) {
-        if let Ok(mut current) = self.hours.lock() {
-            *current = hours;
-        }
-    }
-
-    /// Returns the active failure-log retention in hours.
-    pub fn hours(&self) -> u64 {
-        self.hours
-            .lock()
-            .map(|hours| *hours)
-            .unwrap_or(DEFAULT_FAILURE_LOG_RETENTION_HOURS)
-    }
-
-    fn retention_duration(hours: u64) -> Duration {
-        Duration::from_secs(hours.saturating_mul(60 * 60))
-    }
-}
-
-/// Shared status for filesystem failures encountered while writing diagnostics.
-#[derive(Clone, Default)]
-pub struct FailureLogErrorStore {
-    errors: Arc<Mutex<Vec<String>>>,
-}
-
-impl FailureLogErrorStore {
-    /// Creates an empty error store.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Records a log-write failure for reporting by the CLI.
-    pub fn record(&self, error: impl Into<String>) {
-        if let Ok(mut errors) = self.errors.lock() {
-            errors.push(error.into());
-        }
-    }
-
-    /// Returns and clears all errors recorded since the previous read.
-    pub fn read_and_clear(&self) -> Vec<String> {
-        self.errors
-            .lock()
-            .map(|mut errors| std::mem::take(&mut *errors))
-            .unwrap_or_default()
-    }
-}
-
-/// Shared store of diagnostics paths created during a run.
-#[derive(Clone, Default)]
-pub struct FailureLogPathStore {
-    paths: Arc<Mutex<HashMap<String, PathBuf>>>,
-}
-
-impl FailureLogPathStore {
-    /// Creates an empty path store.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn record(&self, run_id: &str, path: PathBuf) {
-        if let Ok(mut paths) = self.paths.lock() {
-            paths.insert(run_id.to_string(), path);
-        }
-    }
-
-    /// Returns and removes the diagnostics path for a run, if one was written.
-    pub fn take(&self, run_id: &str) -> Option<PathBuf> {
-        self.paths.lock().ok()?.remove(run_id)
-    }
-
-    /// Returns and clears every path currently held by the store.
-    pub fn read_and_clear(&self) -> HashMap<String, PathBuf> {
-        self.paths
-            .lock()
-            .map(|mut paths| std::mem::take(&mut *paths))
-            .unwrap_or_default()
-    }
-
-    /// Returns and removes the only stored diagnostics path.
-    ///
-    /// Ambiguous stores are left untouched so a caller cannot attach another
-    /// run's diagnostics to the current result.
-    pub fn take_only(&self) -> Option<PathBuf> {
-        let mut paths = self.paths.lock().ok()?;
-        if paths.len() != 1 {
-            return None;
-        }
-        paths.drain().next().map(|(_, path)| path)
-    }
-}
-
-/// Shared stores used to report failure diagnostics.
-#[derive(Clone)]
-pub struct FailureLogStores {
-    error_store: FailureLogErrorStore,
-    path_store: FailureLogPathStore,
-    retention_store: FailureLogRetentionStore,
-}
-
-impl FailureLogStores {
-    /// Creates empty stores for failure diagnostics.
-    pub fn new() -> Self {
-        Self {
-            error_store: FailureLogErrorStore::new(),
-            path_store: FailureLogPathStore::new(),
-            retention_store: FailureLogRetentionStore::new(),
-        }
-    }
-
-    /// Returns the shared log-write error store.
-    pub fn error_store(&self) -> FailureLogErrorStore {
-        self.error_store.clone()
-    }
-
-    /// Combines caller-owned stores for composition-root wiring.
-    pub fn from_stores(
-        error_store: FailureLogErrorStore,
-        path_store: FailureLogPathStore,
-        retention_store: FailureLogRetentionStore,
-    ) -> Self {
-        Self {
-            error_store,
-            path_store,
-            retention_store,
-        }
-    }
-
-    /// Returns the shared diagnostics path store.
-    pub fn path_store(&self) -> FailureLogPathStore {
-        self.path_store.clone()
-    }
-
-    /// Returns the shared retention configuration store.
-    pub fn retention_store(&self) -> FailureLogRetentionStore {
-        self.retention_store.clone()
-    }
-}
-
-impl Default for FailureLogStores {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Debug, Clone)]
-struct StepRecord {
-    workflow_name: String,
-    job_id: String,
-    step_name: String,
-    success: bool,
-    exit_code: Option<i64>,
-    stdout: String,
-    stderr: String,
-}
-
-#[derive(Debug, Clone)]
-struct EarlyFailureRecord {
-    workflow_name: Option<String>,
-    error: String,
-}
-
-#[derive(Debug, Clone)]
-struct FailureLogState {
-    repository_path: String,
-    steps: Vec<StepRecord>,
-    early_errors: Vec<EarlyFailureRecord>,
-}
-impl FailureLogState {
-    fn new(repository_path: String) -> Self {
-        Self {
-            repository_path,
-            steps: Vec::new(),
-            early_errors: Vec::new(),
-        }
-    }
-}
 
 /// Persists complete workflow run diagnostics outside the repository being
 /// executed.
@@ -373,15 +179,7 @@ impl FailureLogHandler {
         let Some(state) = states.get_mut(payload.run_id()) else {
             return;
         };
-        state.steps.push(StepRecord {
-            workflow_name: payload.workflow_name().to_string(),
-            job_id: payload.job_id().to_string(),
-            step_name: payload.step_name().to_string(),
-            success: payload.success(),
-            exit_code: payload.exit_code(),
-            stdout: payload.stdout().to_string(),
-            stderr: payload.stderr().to_string(),
-        });
+        state.record_step(StepRecord::from(payload));
     }
 
     fn on_run_failed(
@@ -395,13 +193,8 @@ impl FailureLogHandler {
             let mut state = states
                 .remove(run_id)
                 .unwrap_or_else(|| FailureLogState::new(repository_path.to_string()));
-            if state.repository_path.is_empty() {
-                state.repository_path = repository_path.to_string();
-            }
-            state.early_errors.push(EarlyFailureRecord {
-                workflow_name: workflow_name.map(str::to_string),
-                error: error.to_string(),
-            });
+            state.ensure_repository_path(repository_path);
+            state.record_early_failure(workflow_name.map(str::to_string), error.to_string());
             state
         } else {
             return;
@@ -418,15 +211,8 @@ impl FailureLogHandler {
         let Some(state) = state else {
             return;
         };
-        let repository_path = if state.repository_path.is_empty() {
-            repository_path.to_string()
-        } else {
-            state.repository_path.clone()
-        };
-        let state = FailureLogState {
-            repository_path,
-            ..state
-        };
+        let mut state = state;
+        state.ensure_repository_path(repository_path);
         self.flush(run_id, state, success);
     }
 
@@ -443,15 +229,16 @@ impl FailureLogHandler {
         state: &FailureLogState,
         success: bool,
     ) -> Result<PathBuf, String> {
-        let repository_name = repository_name(&state.repository_path)?;
-        let run_component = safe_filename(run_id);
+        let (repository_path, _, _) = state.records();
+        let repository_name = Self::repository_name(repository_path)?;
+        let run_component = Self::safe_filename(run_id);
         let directory = self.temp_root.join("ephact").join(repository_name.as_str());
         let path = directory.join(format!("failure-{run_component}.log"));
-        if directory.starts_with(Path::new(&state.repository_path)) {
+        if directory.starts_with(Path::new(repository_path)) {
             return Err(format!(
                 "refusing to write failure log '{}' under repository '{}'",
                 path.display(),
-                state.repository_path
+                repository_path
             ));
         }
         fs::create_dir_all(&directory).map_err(|error| {
@@ -460,10 +247,87 @@ impl FailureLogHandler {
                 directory.display()
             )
         })?;
-        fs::write(&path, render_log(run_id, state, success)).map_err(|error| {
+        fs::write(&path, Self::render_log(run_id, state, success)).map_err(|error| {
             format!("failed to write failure log '{}': {error}", path.display())
         })?;
         Ok(path)
+    }
+    fn repository_name(repository_path: &str) -> Result<RepositoryName, String> {
+        let path = Path::new(repository_path);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        RepositoryName::new(name).map_err(|error| {
+            format!(
+                "failed to derive failure log repository name from '{}': {error:?}",
+                path.display()
+            )
+        })
+    }
+
+    fn safe_filename(run_id: &str) -> String {
+        let sanitized: String = run_id
+            .chars()
+            .map(|character| match character {
+                '/' | '\\' => '_',
+                _ => character,
+            })
+            .collect();
+        if sanitized.is_empty() {
+            "unknown-run".to_string()
+        } else {
+            sanitized
+        }
+    }
+
+    fn append_captured_stream(output: &mut String, label: &str, name: &str, captured: &str) {
+        output.push_str(label);
+        output.push_str(captured);
+        if !captured.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(&format!("--- end {name} ---\n"));
+    }
+
+    fn render_log(run_id: &str, state: &FailureLogState, success: bool) -> String {
+        let outcome = if success { "success" } else { "failure" };
+        let (repository_path, steps, early_errors) = state.records();
+        let mut output = format!(
+            "{FAILURE_LOG_MARKER}Repository: {repository_path}\nRun ID: {run_id}\nOutcome: {outcome}\n",
+        );
+        for step in steps {
+            let (workflow_name, job_id, step_name) = step.identity();
+            let (step_success, exit_code) = step.outcome();
+            let (stdout, stderr) = step.output();
+            let status = if step_success { "succeeded" } else { "failed" };
+            output.push_str("\nStep\n");
+            output.push_str(&format!("Workflow: {workflow_name}\n"));
+            output.push_str(&format!("Job: {job_id}\n"));
+            output.push_str(&format!("Step: {step_name}\n"));
+            output.push_str(&format!("Status: {status}\n"));
+            output.push_str(&format!(
+                "Exit code: {}\n",
+                exit_code.map_or_else(|| "none".to_string(), |code| code.to_string())
+            ));
+            Self::append_captured_stream(&mut output, "stdout:\n", "stdout", stdout);
+            Self::append_captured_stream(&mut output, "stderr:\n", "stderr", stderr);
+        }
+        for failure in early_errors {
+            output.push_str("\nEarly error\n");
+            if let Some(workflow_name) = failure.workflow_name() {
+                output.push_str(&format!("Workflow: {workflow_name}\n"));
+            }
+            output.push_str(&format!("Error: {}\n", failure.error()));
+        }
+        if !success {
+            output.push_str(
+                "\nTroubleshooting\n\
+Inspect the failed step output and verify its referenced inputs, secrets, and runner environment.\n",
+            );
+        }
+        output
     }
 }
 
@@ -494,81 +358,6 @@ impl DomainEventHandlerPort for FailureLogHandler {
             _ => {}
         }
     }
-}
-
-fn repository_name(repository_path: &str) -> Result<RepositoryName, String> {
-    let path = Path::new(repository_path);
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_string();
-    RepositoryName::new(name).map_err(|error| {
-        format!(
-            "failed to derive failure log repository name from '{}': {error:?}",
-            path.display()
-        )
-    })
-}
-
-fn safe_filename(run_id: &str) -> String {
-    let sanitized: String = run_id
-        .chars()
-        .map(|character| match character {
-            '/' | '\\' => '_',
-            _ => character,
-        })
-        .collect();
-    if sanitized.is_empty() {
-        "unknown-run".to_string()
-    } else {
-        sanitized
-    }
-}
-
-fn append_captured_stream(output: &mut String, label: &str, name: &str, captured: &str) {
-    output.push_str(label);
-    output.push_str(captured);
-    if !captured.ends_with('\n') {
-        output.push('\n');
-    }
-    output.push_str(&format!("--- end {name} ---\n"));
-}
-fn render_log(run_id: &str, state: &FailureLogState, success: bool) -> String {
-    let outcome = if success { "success" } else { "failure" };
-    let mut output = format!(
-        "{FAILURE_LOG_MARKER}Repository: {}\nRun ID: {run_id}\nOutcome: {outcome}\n",
-        state.repository_path
-    );
-    for step in &state.steps {
-        let status = if step.success { "succeeded" } else { "failed" };
-        output.push_str("\nStep\n");
-        output.push_str(&format!("Workflow: {}\n", step.workflow_name));
-        output.push_str(&format!("Job: {}\n", step.job_id));
-        output.push_str(&format!("Step: {}\n", step.step_name));
-        output.push_str(&format!("Status: {status}\n"));
-        output.push_str(&format!(
-            "Exit code: {}\n",
-            step.exit_code
-                .map_or_else(|| "none".to_string(), |code| code.to_string())
-        ));
-        append_captured_stream(&mut output, "stdout:\n", "stdout", &step.stdout);
-        append_captured_stream(&mut output, "stderr:\n", "stderr", &step.stderr);
-    }
-    for failure in &state.early_errors {
-        output.push_str("\nEarly error\n");
-        if let Some(workflow_name) = &failure.workflow_name {
-            output.push_str(&format!("Workflow: {workflow_name}\n"));
-        }
-        output.push_str(&format!("Error: {}\n", failure.error));
-    }
-    if !success {
-        output.push_str(
-            "\nTroubleshooting\n\
-Inspect the failed step output and verify its referenced inputs, secrets, and runner environment.\n",
-        );
-    }
-    output
 }
 
 #[cfg(test)]
