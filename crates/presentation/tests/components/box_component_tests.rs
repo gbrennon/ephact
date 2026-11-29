@@ -1,4 +1,3 @@
-#[cfg(test)]
 mod tests {
     use ephact::presentation::components::{box_component::BoxComponent, terminal::Terminal};
 
@@ -26,5 +25,28 @@ mod tests {
         assert!(lines.iter().all(|line| line.len() == 30));
         assert_eq!(lines[0], "    +-------------------+     ");
         assert!(lines.contains(&"    |       Title       |     "));
+    }
+
+    #[test]
+    fn wraps_long_diagnostics_path_without_discarding_characters() {
+        let path = "/tmp/ephact/diagnostics/success.log";
+
+        let rendered =
+            BoxComponent::new(|| format!("Run diagnostics: {path}"), &FakeTerminal).render();
+
+        let content = rendered
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("| ")
+                    .and_then(|line| line.strip_suffix(" |"))
+                    .map(str::trim_end)
+            })
+            .collect::<String>();
+
+        assert_eq!(
+            content.replace("diagnostics:/", "diagnostics: /"),
+            format!("Run diagnostics: {path}")
+        );
     }
 }
