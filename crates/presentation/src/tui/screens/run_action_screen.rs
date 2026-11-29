@@ -2,7 +2,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Padding, Paragraph},
+    widgets::{Block, Borders, List, ListItem, ListState, Padding, Paragraph, Wrap},
 };
 
 use crate::{
@@ -260,7 +260,9 @@ impl RunActionScreen {
             self.render_picker(frame, chunks[0]);
         } else if self.showing_details {
             frame.render_widget(
-                Paragraph::new(self.details_text()).scroll((self.summary_scroll, 0)),
+                Paragraph::new(self.details_text())
+                    .wrap(Wrap { trim: false })
+                    .scroll((self.summary_scroll, 0)),
                 chunks[0],
             );
         } else if let Some(configuration) = &self.configuration {
@@ -289,9 +291,10 @@ impl RunActionScreen {
                     outcome.stderr(),
                     outcome
                         .diagnostics_path()
-                        .map(|path| format!("\nFailure log: {path}"))
+                        .map(|path| format!("\nRun diagnostics: {path}"))
                         .unwrap_or_default()
                 ))
+                .wrap(Wrap { trim: false })
                 .scroll((self.summary_scroll, 0)),
                 chunks[0],
             );
@@ -331,7 +334,7 @@ impl RunActionScreen {
                     outcome.stderr(),
                     outcome
                         .diagnostics_path()
-                        .map(|path| format!("\nFailure log: {path}"))
+                        .map(|path| format!("\nRun diagnostics: {path}"))
                         .unwrap_or_default()
                 )
             })
