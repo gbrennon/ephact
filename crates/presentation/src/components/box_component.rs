@@ -35,6 +35,20 @@ where
         }
     }
 
+    fn wrap_line(line: &str, width: usize) -> Vec<String> {
+        let width = width.max(1);
+        let characters: Vec<char> = line.chars().collect();
+
+        if characters.is_empty() {
+            return vec![String::new()];
+        }
+
+        characters
+            .chunks(width)
+            .map(|chunk| chunk.iter().collect())
+            .collect()
+    }
+
     pub fn render(&self) -> String {
         let (terminal_width, _) = self.terminal.dimensions();
         let box_width = terminal_width.saturating_mul(70) / 100;
@@ -43,7 +57,7 @@ where
             .component
             .render()
             .lines()
-            .map(|line| line.chars().take(width).collect::<String>())
+            .flat_map(|line| Self::wrap_line(line, width))
             .collect();
         let (top, bottom, left_edge, right_edge) = match self.title.as_deref() {
             Some(title) => {
