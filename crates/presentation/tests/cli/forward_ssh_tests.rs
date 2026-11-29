@@ -2,11 +2,11 @@
 mod tests {
     use std::ffi::OsString;
 
-    use ephact::presentation::cli::{CliParser, parse_run_test_args};
+    use ephact::presentation::cli::CliParser;
 
     #[test]
     fn forward_ssh_requires_network_access() {
-        let args = parse_run_test_args(&["--forward-ssh"]);
+        let args = CliParser::parse_run_test_args(&["--forward-ssh"]);
 
         let result = args.to_domain();
         let error = match result {
@@ -19,7 +19,7 @@ mod tests {
 
     #[test]
     fn forward_ssh_is_accepted_with_network_access() {
-        let args = parse_run_test_args(&["--forward-ssh", "--allow-network"]);
+        let args = CliParser::parse_run_test_args(&["--forward-ssh", "--allow-network"]);
 
         let result = args.to_domain();
 
