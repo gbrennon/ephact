@@ -116,6 +116,18 @@ impl FailureLogPathStore {
             .map(|mut paths| std::mem::take(&mut *paths))
             .unwrap_or_default()
     }
+
+    /// Returns and removes the only stored diagnostics path.
+    ///
+    /// Ambiguous stores are left untouched so a caller cannot attach another
+    /// run's diagnostics to the current result.
+    pub fn take_only(&self) -> Option<PathBuf> {
+        let mut paths = self.paths.lock().ok()?;
+        if paths.len() != 1 {
+            return None;
+        }
+        paths.drain().next().map(|(_, path)| path)
+    }
 }
 
 /// Shared stores used to report failure diagnostics.
@@ -172,10 +184,11 @@ impl Default for FailureLogStores {
 }
 
 #[derive(Debug, Clone)]
-struct FailedStepRecord {
+struct StepRecord {
     workflow_name: String,
     job_id: String,
     step_name: String,
+    success: bool,
     exit_code: Option<i64>,
     stdout: String,
     stderr: String,
@@ -190,22 +203,23 @@ struct EarlyFailureRecord {
 #[derive(Debug, Clone)]
 struct FailureLogState {
     repository_path: String,
-    failed_steps: Vec<FailedStepRecord>,
+    steps: Vec<StepRecord>,
     early_errors: Vec<EarlyFailureRecord>,
 }
 impl FailureLogState {
     fn new(repository_path: String) -> Self {
         Self {
             repository_path,
-            failed_steps: Vec::new(),
+            steps: Vec::new(),
             early_errors: Vec::new(),
         }
     }
 }
 
-/// Persists failed workflow details outside the repository being executed.
+/// Persists complete workflow run diagnostics outside the repository being
+/// executed.
 ///
-/// The handler buffers step failures until the run completes, but flushes an
+/// The handler buffers step details until the run completes, but flushes an
 /// early run failure immediately so that errors occurring before a summary is
 /// available are not lost.
 pub struct FailureLogHandler {
@@ -353,19 +367,17 @@ impl FailureLogHandler {
     }
 
     fn on_step_finished(&self, payload: &StepFinishedPayload) {
-        if payload.success() {
-            return;
-        }
         let Ok(mut states) = self.states.lock() else {
             return;
         };
         let Some(state) = states.get_mut(payload.run_id()) else {
             return;
         };
-        state.failed_steps.push(FailedStepRecord {
+        state.steps.push(StepRecord {
             workflow_name: payload.workflow_name().to_string(),
             job_id: payload.job_id().to_string(),
             step_name: payload.step_name().to_string(),
+            success: payload.success(),
             exit_code: payload.exit_code(),
             stdout: payload.stdout().to_string(),
             stderr: payload.stderr().to_string(),
@@ -394,7 +406,7 @@ impl FailureLogHandler {
         } else {
             return;
         };
-        self.flush(run_id, state);
+        self.flush(run_id, state, false);
     }
 
     fn on_run_completed(&self, run_id: &str, repository_path: &str, success: bool) {
@@ -403,21 +415,34 @@ impl FailureLogHandler {
             .lock()
             .ok()
             .and_then(|mut states| states.remove(run_id));
-        if success {
+        let Some(state) = state else {
             return;
-        }
-        let state = state.unwrap_or_else(|| FailureLogState::new(repository_path.to_string()));
-        self.flush(run_id, state);
+        };
+        let repository_path = if state.repository_path.is_empty() {
+            repository_path.to_string()
+        } else {
+            state.repository_path.clone()
+        };
+        let state = FailureLogState {
+            repository_path,
+            ..state
+        };
+        self.flush(run_id, state, success);
     }
 
-    fn flush(&self, run_id: &str, state: FailureLogState) {
-        match self.write_log(run_id, &state) {
+    fn flush(&self, run_id: &str, state: FailureLogState, success: bool) {
+        match self.write_log(run_id, &state, success) {
             Ok(path) => self.paths.record(run_id, path),
             Err(error) => self.errors.record(error),
         }
     }
 
-    fn write_log(&self, run_id: &str, state: &FailureLogState) -> Result<PathBuf, String> {
+    fn write_log(
+        &self,
+        run_id: &str,
+        state: &FailureLogState,
+        success: bool,
+    ) -> Result<PathBuf, String> {
         let repository_name = repository_name(&state.repository_path)?;
         let run_component = safe_filename(run_id);
         let directory = self.temp_root.join("ephact").join(repository_name.as_str());
@@ -435,7 +460,7 @@ impl FailureLogHandler {
                 directory.display()
             )
         })?;
-        fs::write(&path, render_log(run_id, state)).map_err(|error| {
+        fs::write(&path, render_log(run_id, state, success)).map_err(|error| {
             format!("failed to write failure log '{}': {error}", path.display())
         })?;
         Ok(path)
@@ -501,31 +526,34 @@ fn safe_filename(run_id: &str) -> String {
     }
 }
 
-fn render_log(run_id: &str, state: &FailureLogState) -> String {
+fn append_captured_stream(output: &mut String, label: &str, name: &str, captured: &str) {
+    output.push_str(label);
+    output.push_str(captured);
+    if !captured.ends_with('\n') {
+        output.push('\n');
+    }
+    output.push_str(&format!("--- end {name} ---\n"));
+}
+fn render_log(run_id: &str, state: &FailureLogState, success: bool) -> String {
+    let outcome = if success { "success" } else { "failure" };
     let mut output = format!(
-        "{FAILURE_LOG_MARKER}Repository: {}\nRun ID: {run_id}\n",
+        "{FAILURE_LOG_MARKER}Repository: {}\nRun ID: {run_id}\nOutcome: {outcome}\n",
         state.repository_path
     );
-    for step in &state.failed_steps {
-        output.push_str("\nFailed step\n");
+    for step in &state.steps {
+        let status = if step.success { "succeeded" } else { "failed" };
+        output.push_str("\nStep\n");
         output.push_str(&format!("Workflow: {}\n", step.workflow_name));
         output.push_str(&format!("Job: {}\n", step.job_id));
         output.push_str(&format!("Step: {}\n", step.step_name));
+        output.push_str(&format!("Status: {status}\n"));
         output.push_str(&format!(
             "Exit code: {}\n",
             step.exit_code
                 .map_or_else(|| "none".to_string(), |code| code.to_string())
         ));
-        output.push_str("stdout:\n");
-        output.push_str(&step.stdout);
-        if !step.stdout.ends_with('\n') {
-            output.push('\n');
-        }
-        output.push_str("stderr:\n");
-        output.push_str(&step.stderr);
-        if !step.stderr.ends_with('\n') {
-            output.push('\n');
-        }
+        append_captured_stream(&mut output, "stdout:\n", "stdout", &step.stdout);
+        append_captured_stream(&mut output, "stderr:\n", "stderr", &step.stderr);
     }
     for failure in &state.early_errors {
         output.push_str("\nEarly error\n");
@@ -533,6 +561,12 @@ fn render_log(run_id: &str, state: &FailureLogState) -> String {
             output.push_str(&format!("Workflow: {workflow_name}\n"));
         }
         output.push_str(&format!("Error: {}\n", failure.error));
+    }
+    if !success {
+        output.push_str(
+            "\nTroubleshooting\n\
+Inspect the failed step output and verify its referenced inputs, secrets, and runner environment.\n",
+        );
     }
     output
 }
@@ -566,6 +600,20 @@ mod tests {
         ))
     }
 
+    fn successful_finished(run_id: &str) -> Event {
+        Event::StepFinished(StepFinishedPayload::new(
+            run_id.to_string(),
+            StepFinishedDetails::new(
+                "Build".to_string(),
+                "build".to_string(),
+                "compile".to_string(),
+                true,
+                Some(0),
+            )
+            .with_stdout("successful stdout".to_string()),
+        ))
+    }
+
     #[test]
     fn failed_step_flushes_details_outside_repository() {
         let temp_root = tempfile::tempdir().unwrap();
@@ -584,7 +632,8 @@ mod tests {
         let path = handler.path_store().take("run-1").unwrap();
         assert!(!path.starts_with("/repo/project"));
         let content = fs::read_to_string(&path).unwrap();
-        assert!(content.contains("Workflow: Build"));
+        assert!(content.contains("Outcome: failure"));
+        assert!(content.contains("Status: failed"));
         assert!(content.contains("stdout details"));
         assert!(content.contains("stderr details"));
         assert_eq!(
@@ -760,11 +809,11 @@ mod tests {
     }
 
     #[test]
-    fn successful_completion_discards_buffered_state() {
+    fn successful_completion_writes_complete_diagnostics() {
         let temp_root = tempfile::tempdir().unwrap();
         let handler = FailureLogHandler::with_temp_root(temp_root.path());
         handler.handle(&started("run-3", "/repo/project"));
-        handler.handle(&finished("run-3"));
+        handler.handle(&successful_finished("run-3"));
         handler.handle(&Event::WorkflowRunCompleted(
             WorkflowRunCompletedPayload::new(
                 "run-3".to_string(),
@@ -774,7 +823,116 @@ mod tests {
             ),
         ));
 
-        assert!(handler.path_store().take("run-3").is_none());
-        assert!(handler.errors.read_and_clear().is_empty());
+        let path = handler.path_store().take("run-3").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains("Run ID: run-3"));
+        assert!(content.contains("Outcome: success"));
+        assert!(content.contains("Status: succeeded"));
+        assert!(content.contains("successful stdout"));
+    }
+    #[test]
+    fn failed_log_preserves_stream_bytes_and_troubleshooting_guidance() {
+        let temp_root = tempfile::tempdir().unwrap();
+        let handler = FailureLogHandler::with_temp_root(temp_root.path());
+        handler.handle(&started("run-raw", "/repo/project"));
+        handler.handle(&Event::StepFinished(StepFinishedPayload::new(
+            "run-raw".to_string(),
+            StepFinishedDetails::new(
+                "Build".to_string(),
+                "build".to_string(),
+                "compile".to_string(),
+                false,
+                Some(1),
+            )
+            .with_stdout("stdout-without-newline".to_string())
+            .with_stderr("stderr-without-newline".to_string()),
+        )));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-raw".to_string(),
+                "/repo/project".to_string(),
+                Vec::new(),
+                false,
+            ),
+        ));
+
+        let path = handler.path_store().take("run-raw").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains(
+            "stdout:\nstdout-without-newline\n--- end stdout ---\n\
+             stderr:\nstderr-without-newline\n--- end stderr ---\n"
+        ));
+        assert!(content.contains(
+            "Inspect the failed step output and verify its referenced inputs, secrets, and runner environment."
+        ));
+        assert!(!content.contains("env:"));
+        assert!(!content.contains("command:"));
+    }
+
+    #[test]
+    fn early_failure_followed_by_completion_writes_only_one_artifact() {
+        let temp_root = tempfile::tempdir().unwrap();
+        let handler = FailureLogHandler::with_temp_root(temp_root.path());
+        handler.handle(&started("run-early", "/repo/project"));
+        handler.handle(&Event::RunFailed(RunFailedPayload::new(
+            "run-early".to_string(),
+            "/repo/project".to_string(),
+            None,
+            "workflow could not be read".to_string(),
+        )));
+
+        let path = handler.path_store().take("run-early").unwrap();
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-early".to_string(),
+                "/repo/project".to_string(),
+                Vec::new(),
+                false,
+            ),
+        ));
+
+        assert!(path.exists());
+        assert!(handler.path_store().take("run-early").is_none());
+    }
+
+    #[test]
+    fn failed_log_retains_successful_steps_before_the_failure() {
+        let temp_root = tempfile::tempdir().unwrap();
+        let handler = FailureLogHandler::with_temp_root(temp_root.path());
+        handler.handle(&started("run-mixed", "/repo/project"));
+        handler.handle(&successful_finished("run-mixed"));
+        handler.handle(&finished("run-mixed"));
+        handler.handle(&Event::WorkflowRunCompleted(
+            WorkflowRunCompletedPayload::new(
+                "run-mixed".to_string(),
+                "/repo/project".to_string(),
+                Vec::new(),
+                false,
+            ),
+        ));
+
+        let path = handler.path_store().take("run-mixed").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains("Status: succeeded"));
+        assert!(content.contains("successful stdout"));
+        assert!(content.contains("Status: failed"));
+        assert!(content.contains("stdout details"));
+    }
+
+    #[test]
+    fn run_failed_without_started_event_still_writes_diagnostics() {
+        let temp_root = tempfile::tempdir().unwrap();
+        let handler = FailureLogHandler::with_temp_root(temp_root.path());
+        handler.handle(&Event::RunFailed(RunFailedPayload::new(
+            "run-no-start".to_string(),
+            "/repo/project".to_string(),
+            Some("Build".to_string()),
+            "workflow could not be read".to_string(),
+        )));
+
+        let path = handler.path_store().take("run-no-start").unwrap();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(content.contains("Workflow: Build"));
+        assert!(content.contains("workflow could not be read"));
     }
 }
