@@ -293,6 +293,13 @@
 - **domain**: Encapsulate Job sub-structs
 - **app-runner**: Hide orchestration state
 - **tui**: Isolate root test module
+- **domain**: Update step test classifier args for package registry access
+- **domain**: Add is_read_only_http_request default to network classifier
+- **domain**: Treat read-only HTTP as allowed without network permission
+- **application**: Add for_action_with_inputs to DiscoverRunInputsRequest
+- **application**: Expose environment via RunActionRequest with_env
+- **application**: Enrich RunSummaryResponse with skipped step info
+- **application**: Add read-only HTTP step runs without network access test
 
 ### Documentation
 
