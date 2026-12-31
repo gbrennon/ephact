@@ -120,6 +120,59 @@ mod tests {
     }
 
     #[test]
+    fn standalone_action_environment_uses_runner_file_defaults() {
+        let environment = RunnerEnvironmentAdapter::standalone_action_environment();
+
+        assert_eq!(
+            environment.get("GITHUB_PATH").map(String::as_str),
+            Some("/tmp/.ephact_path")
+        );
+        assert_eq!(
+            environment.get("GITHUB_ENV").map(String::as_str),
+            Some("/tmp/.ephact_env")
+        );
+        assert_eq!(
+            environment.get("GITHUB_OUTPUT").map(String::as_str),
+            Some("/tmp/.ephact_output")
+        );
+        assert_eq!(
+            environment.get("GITHUB_WORKSPACE").map(String::as_str),
+            Some("/workspace")
+        );
+        assert_eq!(
+            environment.get("RUNNER_TOOL_CACHE").map(String::as_str),
+            Some("/opt/hostedtoolcache")
+        );
+        assert_eq!(
+            environment.get("RUNNER_TEMP").map(String::as_str),
+            Some("/tmp")
+        );
+        assert_eq!(
+            environment.get("PATH").map(String::as_str),
+            Some(DEFAULT_PATH)
+        );
+        for prefix in ["GITHUB", "FORGEJO"] {
+            for suffix in [
+                "EVENT_NAME",
+                "EVENT_PATH",
+                "REF",
+                "REF_NAME",
+                "HEAD_REF",
+                "BASE_REF",
+                "SHA",
+                "ACTOR",
+                "REPOSITORY",
+                "REPOSITORY_OWNER",
+                "WORKFLOW",
+                "JOB",
+                "RUN_ID",
+            ] {
+                assert!(!environment.contains_key(&format!("{prefix}_{suffix}")));
+            }
+        }
+    }
+
+    #[test]
     fn execute_defaults_the_path_when_neither_workflow_nor_job_declares_one() {
         let workflow = workflow("name: Ci\non: push\njobs: {}\n");
 
