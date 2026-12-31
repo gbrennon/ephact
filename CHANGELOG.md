@@ -360,6 +360,11 @@
 - **actions**: Explain standalone execution flow
 - **e2e**: Document agent authorization
 - **cli**: Document navigation and settings interactions
+- **media**: Add TUI initial screen recording
+- **readme**: Show TUI launch recording
+- **demos**: Document TUI launch recording
+- **media**: Refresh TUI recording
+- **media**: Animate TUI transition
 
 ### Testing
 
@@ -491,6 +496,9 @@
 - **runner**: Track Ubuntu Node path
 - **infrastructure**: Gate container integration
 - **tui**: Cover action event loop
+- **e2e**: Add TUI initial screen Betamax tape
+- **e2e**: Make TUI tape render its GIF
+- **e2e**: Capture TUI transition frames
 
 ### Continuous Integration
 
