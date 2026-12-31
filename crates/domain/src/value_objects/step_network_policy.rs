@@ -20,14 +20,15 @@ impl StepNetworkPolicy {
         &self,
         classifier: &dyn NetworkCommandClassifier,
     ) -> Option<&'static str> {
-        if classifier.accesses_package_registry(&self.script) {
-            return None;
-        }
-        if classifier.issues_http_request(&self.script) {
+        let read_only_http_request = classifier.is_read_only_http_request(&self.script);
+        if classifier.issues_http_request(&self.script) && !read_only_http_request {
             return Some("network access is disabled; the step would send an HTTP request");
         }
-        if classifier.uses_network_command(&self.script) {
+        if classifier.uses_network_command(&self.script) && !read_only_http_request {
             return Some("network access is disabled; the step would use a network command");
+        }
+        if classifier.accesses_package_registry(&self.script) {
+            return None;
         }
         None
     }
@@ -51,6 +52,7 @@ mod tests {
         package_registry: bool,
         http_request: bool,
         network_command: bool,
+        read_only_http: bool,
         remote_mutation: bool,
     }
 
@@ -67,24 +69,44 @@ mod tests {
             self.network_command
         }
 
+        fn is_read_only_http_request(&self, _script: &str) -> bool {
+            self.read_only_http
+        }
+
         fn mutates_remote_environment(&self, _script: &str) -> bool {
             self.remote_mutation
         }
     }
 
     #[test]
-    fn package_registry_access_is_always_allowed() {
+    fn package_registry_access_is_allowed_when_it_is_the_only_network_use() {
         let policy = StepNetworkPolicy::new("Apt Install Curl");
         let classifier = FakeClassifier {
             package_registry: true,
-            http_request: true,
-            network_command: true,
             ..FakeClassifier::default()
         };
 
         let reason = policy.network_access_reason(&classifier);
 
         assert_eq!(reason, None);
+    }
+
+    #[test]
+    fn package_registry_access_does_not_allow_other_network_commands() {
+        let policy =
+            StepNetworkPolicy::new("apt-get install curl && git clone https://example.com");
+        let classifier = FakeClassifier {
+            package_registry: true,
+            network_command: true,
+            ..FakeClassifier::default()
+        };
+
+        let reason = policy.network_access_reason(&classifier);
+
+        assert_eq!(
+            reason,
+            Some("network access is disabled; the step would use a network command")
+        );
     }
 
     #[test]
@@ -102,6 +124,21 @@ mod tests {
             reason,
             Some("network access is disabled; the step would send an HTTP request")
         );
+    }
+
+    #[test]
+    fn read_only_http_request_is_allowed_without_network_permission() {
+        let policy = StepNetworkPolicy::new("curl --fail --silent https://example.com");
+        let classifier = FakeClassifier {
+            http_request: true,
+            network_command: true,
+            read_only_http: true,
+            ..FakeClassifier::default()
+        };
+
+        let reason = policy.network_access_reason(&classifier);
+
+        assert_eq!(reason, None);
     }
 
     #[test]

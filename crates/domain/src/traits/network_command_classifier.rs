@@ -10,6 +10,10 @@ pub trait NetworkCommandClassifier: Send + Sync {
     /// Returns whether the script issues an outbound HTTP request.
     fn issues_http_request(&self, script: &str) -> bool;
 
+    fn is_read_only_http_request(&self, _script: &str) -> bool {
+        false
+    }
+
     /// Returns whether the script uses a general network command.
     fn uses_network_command(&self, script: &str) -> bool;
 
