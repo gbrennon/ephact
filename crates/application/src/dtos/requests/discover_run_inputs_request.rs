@@ -26,6 +26,22 @@ impl DiscoverRunInputsRequest {
             action_ref: Some(action_ref),
         }
     }
+    /// Creates inputs for a standalone action with caller-supplied values.
+    pub fn for_action_with_inputs(
+        action_ref: String,
+        repository: Repository,
+        inputs: Vec<crate::domain::value_objects::WorkflowInput>,
+    ) -> Self {
+        Self {
+            config: inputs
+                .into_iter()
+                .fold(WorkflowRunConfig::new(), |config, input| {
+                    config.add_input(input)
+                }),
+            repository,
+            action_ref: Some(action_ref),
+        }
+    }
 
     /// Returns the workflow run configuration.
     pub fn config(&self) -> &WorkflowRunConfig {
