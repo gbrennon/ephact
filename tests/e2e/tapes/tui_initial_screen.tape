@@ -1,3 +1,4 @@
+Output docs/media/tui_initial_screen.gif
 Set Columns 100
 Set Rows 30
 Set Padding 16
@@ -10,6 +11,7 @@ Wait+Screen "press any key to continue"
 AssertText "EPHACT"
 AssertText "run workflows locally in containers"
 AssertText "press any key to continue"
+Sleep 2s
 
 Type "x"
 Wait+Screen "What would you like to run?"
@@ -18,4 +20,4 @@ AssertStyle 4 6 12 '{"fg":"#080b10","bg":"#ff9433","bold":true}'
 AssertText "Run action"
 AssertText "Settings"
 AssertText "Up/Down/j/k: Move | Enter: Select | q: Quit"
-Sleep 1s
+Sleep 3s
