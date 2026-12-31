@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use ephact_infrastructure::application::{
     dtos::responses::ExecuteActionResponse, errors::RunActionError, ports::inbound::RunActionPort,
@@ -6,6 +9,7 @@ use ephact_infrastructure::application::{
 
 pub struct RecordingAction {
     pub refs: Arc<Mutex<Vec<String>>>,
+    pub environments: Arc<Mutex<Vec<HashMap<String, String>>>>,
 }
 
 impl RunActionPort for RecordingAction {
@@ -17,6 +21,10 @@ impl RunActionPort for RecordingAction {
             .lock()
             .unwrap()
             .push(request.action_ref().to_owned());
+        self.environments
+            .lock()
+            .unwrap()
+            .push(request.env().clone());
         Ok(ExecuteActionResponse::note("done".to_owned()))
     }
 }
